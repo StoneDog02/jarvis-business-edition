@@ -1,0 +1,444 @@
+// Jarvis main window: wires the HUD, the screen, the voice layer and the conversation.
+
+import { HudEngine, createHudPanels } from './hud.js';
+import { shownStats, loadStats } from './hud-stats.js';
+import { createStage } from './stage.js';
+import { connectControlsBar } from './controls-bar.js';
+import { createStatsEditor } from './stats-editor.js';
+import { createSettings } from './chat-mode.js';
+import { createUI, GWS_LOGIN } from './ui.js';
+import { createConversation } from './conversation.js';
+import { chooseVoice, wantsFlux } from './voice/index.js';
+import { browserEarSupported } from './voice/browser.js';
+import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi } from './api.js';
+import { chipLook, voicesNeedReload } from './spend-notes.js';
+import { createMemoryPage } from './memory-page.js';
+import { createActivityPage } from './activity-page.js';
+import { createRemindersPage } from './reminders-page.js';
+import { createSettingsPage } from './settings-page.js';
+import { createAlertCards } from './alerts.js';
+import { reminderNoteText } from './alert-notes.js';
+import { modelMenu, MODEL_HINT, MODEL_KEY } from './models.js';
+import { createSetup } from './setup.js';
+import { createBusinessPage, bizPost } from './business-page.js';
+import { createLeadsTab } from './leads-tab.js';
+import { createWebsiteTab } from './website-tab.js';
+import { createQuotesTab } from './quotes-tab.js';
+import { createPrivacyTab } from './privacy-tab.js';
+import { currentSessionId } from './api.js';
+import { needsSetup } from './setup-steps.js';
+import { createKeyHandler } from './keys.js';
+
+const $ = (id) => document.getElementById(id);
+const settings = createSettings(window.localStorage);
+const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = () => reducedQuery.matches;          // Reduce motion: the Mac's setting
+const engine = HudEngine($('hud'));
+const panels = createHudPanels($('hudRoot'), { reduced, contacts: () => engine.contacts() });
+const stage = createStage({ engine, panels, reduced });
+const EXAMPLES = ['What can you do?', 'Tell me something interesting', 'Help me plan a calm morning'];
+
+// Technical problems go to the log file on the Mac, never on screen.
+window.addEventListener('error', (e) => logProblem('page', `${e.message} @ ${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', (e) => logProblem('promise', e.reason && (e.reason.stack || e.reason)));
+
+let controller = null;
+let voice = null;
+let provider = null;
+let fluxWanted = false;    // natural listening (Deepgram Flux) was chosen when the window opened
+
+const ui = createUI({
+  engine, panels, stage,
+  settings,
+  onAction(action, arg) {
+    if (!controller) return;
+    if (action === 'talk') controller.toggleTalk();
+    else if (action === 'retry') controller.retry();
+    else if (action === 'wait') controller.keepWaiting();
+    else if (action === 'example') controller.sendTyped(arg);
+    else if (action === 'setup') openSetup(true);
+    else if (action === 'check-connection') checkConnection();
+    else if (action === 'open-conversation') memoryPage.open({ conversationId: arg });
+    else if (action === 'google-check') checkGoogleAgain();
+    else if (action === 'copy-gws') navigator.clipboard?.writeText(GWS_LOGIN).then(() => ui.toast('Copied.'), () => {});
+    // Step 4b, the Paused notice (AC-46). Continuing past the limit always needs this second click.
+    else if (action === 'spend-raise') settingsPage.open({ limit: true });
+    // The question takes the Paused notice's place (one amber notice at a time), and Cancel puts it back.
+    else if (action === 'spend-continue') { ui.clearBanner('spend-paused'); ui.banner('spend-confirm', lastSpend || {}); }
+    else if (action === 'spend-confirm-cancel') { ui.clearBanner('spend-confirm'); if (lastSpend?.state === 'paused') ui.banner('spend-paused', lastSpend); }
+    else if (action === 'spend-continue-yes') continueAnyway();
+  },
+});
+
+// ---------------------------------------------------------------- calendar and email (Step 3a)
+// The email list for "anything important?" (AC-25), and the Google login notice (AC-30).
+onGoogleEvent((ev) => {
+  if (ev.type === 'emails') ui.emailList(ev);
+  else if (ev.type === 'google' && ev.kind === 'login') ui.banner('google-login');
+  else if (ev.type === 'google' && ev.kind === 'permission') ui.banner('google-permission');
+});
+/** "Check again" on the Google notice: no restart needed, the next question just works. */
+async function checkGoogleAgain() {
+  const out = await checkGoogle();
+  if (out.ok) {
+    ui.clearBanner('google-login'); ui.clearBanner('google-permission'); ui.toast('Google is connected again.');
+    // A card that failed on the login is "Ready again": it needs a fresh approval (approval.html K).
+    for (const v of out.actions || []) ui.actionCard(v);
+  }
+  else if (out.kind === 'google-login') ui.toast('Google’s still signed out.');
+  else ui.toast('Google didn’t respond. Try again in a minute.');
+}
+
+// ---------------------------------------------------------------- approval cards (Steps 3b, 3c)
+// The card comes with a reply; its buttons go straight to the server, which runs it once. Jarvis
+// then says the result in the words the server chose.
+onActionEvent((view) => ui.actionCard(view));
+ui.onActionButton(async (actionId, decision) => {
+  if (decision === 'google-signin') { ui.banner('google-login'); return; }
+  if (decision === 'google-permission') { ui.banner('google-permission'); return; }
+  const out = await decideAction(actionId, decision);
+  if (out.error) {
+    if (out.action) ui.actionCard(out.action);       // it had already been answered, or timed out
+    // No answer from Jarvis's helper: it may or may not have run, so don't guess. Activity will show it.
+    else ui.toast('Jarvis didn’t answer, so I can’t tell yet whether that went through. The Activity page will show it.');
+    return;
+  }
+  ui.actionCard(out.action);
+  if (out.google === 'login') ui.banner('google-login');
+  if (out.google === 'permission') ui.banner('google-permission');
+  if (out.say) controller?.sayLine(out.say);
+});
+
+// ---------------------------------------------------------------- Activity page (AC-35)
+const activityPage = createActivityPage({ root: $('activity'), list: activityList });
+$('activityBtn').addEventListener('click', () => activityPage.open());
+
+// ---------------------------------------------------------------- reminders and alerts (Step 4a)
+// Alert cards come under the top bar; the server decides what is due and words them (server/alerts.js).
+const remindersPage = createRemindersPage({ root: $('reminders'), api: remindersApi });
+// Business Edition: the Business page (About your business, Setup, and the business tabs).
+const businessPage = createBusinessPage({
+  root: $('business'),
+  tabs: [
+    // "Send…" on a lead closes the page and shows the usual email approval card under Jarvis.
+    createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
+    createWebsiteTab(),
+    createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
+    createPrivacyTab(),
+  ],
+});
+// Feature 9: a small "Want help setting this up for your business?" link at the foot of the
+// Business page. The address comes from business-edition.json; no address, no link.
+bizPost('owner/get').then((out) => {
+  const url = /^https:\/\//.test(out.helpUrl || '') ? out.helpUrl : '';
+  businessPage.setHelpLink((sheet) => {
+    const a = sheet.querySelector('.helplink');
+    if (!a || !url) return;
+    a.href = url;
+    a.textContent = 'Want help setting this up for your business?';
+    a.hidden = false;
+  });
+}).catch(() => { /* no link */ });
+$('businessBtn').addEventListener('click', () => businessPage.open());
+
+// Feature 6: the website check runs by itself when Jarvis opens (the server keeps it to about once
+// a day). Only problems are mentioned, as one line in the transcript.
+setTimeout(async () => {
+  try {
+    const out = await bizPost('website/check', { auto: true });
+    if (out.ok && !out.reused && (out.bad || out.warn)) ui.note(`Website check: ${out.summary} See Business, then Website, for what to do.`);
+  } catch { /* the Website tab can still run it */ }
+}, 4000);
+$('remindersBtn').addEventListener('click', () => remindersPage.open());
+const alertCards = createAlertCards({
+  notices: $('notices'), api: alertsApi, controller: () => controller, settings, ui, stage,
+  onSpend: (v) => showSpend(v), openSettings: () => settingsPage.open({ limit: true }),
+});
+setAlertTop(() => alertCards.topKey());
+const settingsPage = createSettingsPage({
+  root: $('settings'), api: settingsApi, onChange: () => { void alertCards.refresh(); remindersPage.refresh(); },
+  onSpend: (v) => showSpend(v), onClose: () => showSpend(lastSpend),
+});
+$('settingsBtn').addEventListener('click', () => settingsPage.open());
+
+// ---------------------------------------------------------------- spending (Step 4b, AC-44 to AC-46)
+// The chip under the clock is always visible and opens Settings at Spending. At the monthly limit the
+// presence says "Paused" and a notice explains why, with Raise the limit / Continue this month anyway.
+// The server enforces the limit itself; this is what the owner sees.
+let lastSpend = null;
+let pausedAtLoad = false;  // the window chose the free voices because the limit was reached
+let paidKeys = false;      // ElevenLabs or Deepgram is set up, so the voices differ when paused
+let pausedNoticeUp = false;
+$('spendChip').addEventListener('click', (e) => { if (e.detail > 0) e.currentTarget.blur(); settingsPage.open(); });
+onSpendEvent((v) => showSpend(v));
+function showSpend(v) {
+  if (!v) return;
+  lastSpend = v;
+  const chip = chipLook(v);
+  const b = $('spendChip');
+  b.textContent = chip.text;
+  b.className = `spendchip ${chip.cls}`.trim();
+  b.setAttribute('aria-label', `Spending this month: ${chip.text}. Opens Settings.`);
+  const paused = v.state === 'paused';
+  ui.setPaused(paused);
+  // Shown once when paused (not redrawn by every regular ask), gone once paid requests are allowed.
+  if (paused && !pausedNoticeUp) ui.banner('spend-paused', v);
+  else if (!paused && pausedNoticeUp) { ui.clearBanner('spend-paused'); ui.clearBanner('spend-confirm'); }
+  pausedNoticeUp = paused;
+  // Voices are picked when the window opens: change them by reloading, but only when nothing is going on.
+  if (voicesNeedReload({ pausedAtLoad, paidKeys, view: v }) && controller && !controller.busy && !controller.inConversation
+    && !settingsPage.visible && !businessPage.visible && !setup.visible && !memoryPage.visible && !activityPage.visible && !remindersPage.visible && !statsEditor.visible) location.reload();
+}
+async function continueAnyway() {
+  const out = await spendApi.continue();
+  ui.clearBanner('spend-confirm');
+  if (out.error && !out.spend) { ui.toast('Jarvis didn’t answer. Try again in a moment.'); return; }
+  showSpend(out.spend);
+  if (!out.error) ui.toast('OK. I’ll carry on until the month ends.');
+}
+onAlertEvent((ev) => {
+  if (ev.type === 'reminder') { ui.reminderNote(reminderNoteText(ev), ev.kind === 'cancelled' ? null : () => remindersPage.open()); remindersPage.refresh(); }
+  else if (ev.type === 'alert') alertCards.fromReply(ev);
+});
+
+// ---------------------------------------------------------------- memory (Step 2, AC-15 to AC-22)
+const memoryPage = createMemoryPage({ root: $('memory'), api: memoryApi });
+$('memoryBtn').addEventListener('click', () => memoryPage.open());
+
+const FORGOT = 'Done, I’ve forgotten it. I won’t bring it up again.';
+const KEPT = 'OK, I’ll keep it.';
+
+async function undoSave(changeId) {
+  const out = await memoryApi.undo(changeId);
+  if (!out.error) ui.memoryUndone(changeId);
+}
+
+// Events that arrive with a reply: saved / updated / undone notes, the "Forget this?" card,
+// and which past conversation an answer came from.
+const FORGET_CARD_MS = 2 * 60 * 1000;   // the same as the server's: the card then no longer counts
+setForgetTicks(() => ui.forgetSelection());
+onMemoryEvent((ev) => {
+  if (ev.type === 'memory') {
+    if (ev.kind === 'undone') ui.memoryUndone(ev.changeId);
+    else if (ev.kind === 'forgotten' || ev.kind === 'kept' || ev.kind === 'expired') ui.closeForgetCard(ev.proposalId);
+    else if (ev.kind === 'unreadable') ui.banner('memory-unreadable', { file: ev.file, blocked: ev.blocked });
+    else ui.memoryNote(ev, undoSave);
+  } else if (ev.type === 'forget') {
+    setTimeout(() => ui.closeForgetCard(ev.proposalId), FORGET_CARD_MS);
+    ui.forgetCard(ev, {
+      async onForget(proposalId, factIds, passageIds) {
+        const out = await memoryApi.forget(proposalId, 'forget', factIds, passageIds);
+        ui.closeForgetCard(proposalId);
+        if (out.error === 'stale') return;           // the card had already ended; nothing changed
+        // Nothing ticked: nothing was deleted, so say so plainly.
+        controller?.sayLine(out.error ? 'I couldn’t change my memory just now. Your Mac may be low on space.' : (out.kept ? KEPT : FORGOT));
+      },
+      async onKeep(proposalId) {
+        const out = await memoryApi.forget(proposalId, 'keep');
+        ui.closeForgetCard(proposalId);
+        if (out.error !== 'stale') controller?.sayLine(KEPT);
+      },
+    });
+  } else if (ev.type === 'source') {
+    ui.memorySource(ev.conversation);
+  }
+});
+
+// ---------------------------------------------------------------- setup and start
+const setup = createSetup({
+  settings,
+  onDone(status) {
+    // A premium voice key added during setup means a different voice provider: start fresh.
+    const nowPremium = status && status.voice && status.voice.premium && status.voice.status === 'ok';
+    if (provider && (nowPremium ? 'elevenlabs' : 'browser') !== provider) { location.reload(); return; }
+    // The same for a natural listening key added (or fixed) during setup.
+    if (provider && wantsFlux(status) !== fluxWanted) { location.reload(); return; }
+    ui.welcome(EXAMPLES);
+  },
+});
+
+async function openSetup(recheck) {
+  try {
+    const status = await getStatus(recheck);
+    await setup.show(status);
+  } catch {
+    showStopped(true);
+  }
+}
+
+function startConversationEngine(status) {
+  fluxWanted = wantsFlux(status);
+  // If natural listening fails, Chrome's takes over and a short notice says so.
+  // (At the monthly limit the Paused notice already says why, so no second notice then.)
+  voice = chooseVoice(status, { onEarsFallback: (kind) => { if (kind !== 'flux-paused') ui.banner('ears-fallback', { key: kind === 'flux-key' }); } });
+  provider = voice.provider;
+  controller = createConversation({
+    ui,
+    mic: voice.mic,
+    ear: voice.ear,
+    mouth: voice.mouth,
+    brain: { ...brain, timing: (ms, kind, parts) => brain.timing(ms, kind, provider, parts) },
+    clock: { now: () => performance.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t) },
+    settings,
+  });
+  ui.setInterruptBy(voice.mouth.echoCancelled ? 'voice' : 'key');
+  setInterval(() => controller.tick(performance.now()), 30);
+  if (!browserEarSupported && !fluxWanted) ui.banner('no-voice-in');
+}
+
+// ---------------------------------------------------------------- talking-model menu (AC-55)
+function setupModelMenu(envModel) {
+  const sel = $('modelSel');
+  const { selected, options } = modelMenu(settings.get(MODEL_KEY, ''), envModel);
+  sel.textContent = '';
+  const hint = document.createElement('option');
+  hint.disabled = true;
+  hint.textContent = MODEL_HINT;                     // shown at the top of the open menu
+  sel.appendChild(hint);
+  for (const m of options) {
+    const o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = m.label;
+    sel.appendChild(o);
+  }
+  sel.value = selected;
+  setModel(selected);
+  let byPointer = false;
+  sel.addEventListener('pointerdown', () => { byPointer = true; });
+  sel.addEventListener('change', () => {
+    settings.set(MODEL_KEY, sel.value);              // remembered after a restart
+    setModel(sel.value);                             // used from his next sentence
+    if (byPointer) sel.blur();                       // so Space goes back to Talk / interrupt
+    byPointer = false;
+  });
+}
+
+async function start() {
+  let status;
+  try {
+    status = await getStatus(false);
+  } catch {
+    status = { claude: 'unreachable', voice: { premium: false, status: 'missing' } };
+  }
+  setupModelMenu(status.model);
+  pausedAtLoad = status.spend?.state === 'paused';
+  paidKeys = !!status.voice?.paidKeys;
+  startConversationEngine(status);
+  showSpend(status.spend);
+  if (needsSetup(status, { setupDone: settings.setupDone })) await setup.show(status);
+  else ui.welcome(EXAMPLES);
+  checkConnection();
+  alertCards.start();
+}
+
+// ---------------------------------------------------------------- controls
+connectControlsBar({ bar: $('bar'), menu: $('modelSel') });
+
+// The numbers on the card: only the owner's own typing, kept in this browser's storage on the Mac.
+const statsEditor = createStatsEditor({ settings, onChange: (shown) => panels.setStats(shown) });
+$('statsBtn').addEventListener('click', (e) => {
+  // Closing the editor gives focus back to whatever had it. After a mouse click that must not be Edit,
+  // or Space would open the editor again instead of talking. With the keyboard (detail 0) it must.
+  if (e.detail > 0) e.currentTarget.blur();
+  statsEditor.open();
+});
+
+$('talk').addEventListener('click', () => { voice?.mouth.prime(); controller?.toggleTalk(); });
+
+$('voiceBtn').addEventListener('click', () => {
+  settings.muted = !settings.muted;      // remembered after a restart (AC-10)
+  ui.clearBanner('voice-out');
+  ui.showVoiceChip();
+  ui.refresh();
+});
+
+$('composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('input');
+  voice?.mouth.prime();
+  // If sending isn't possible (offline), the text stays in the box (errors.html 4).
+  if (controller && controller.sendTyped(input.value)) {
+    input.value = '';
+    input.blur();   // so Space interrupts Jarvis straight away instead of typing a space (AC-6)
+  }
+});
+
+// Keyboard (design-notes.md, Accessibility): Space talk/end/interrupt, Esc stop, C chat panel, / type.
+const keys = createKeyHandler({
+  doc: document,
+  blocked: () => setup.visible || memoryPage.visible || activityPage.visible || statsEditor.visible || remindersPage.visible || settingsPage.visible || businessPage.visible || !$('stopped').hidden,
+  controller: () => controller,
+  ui,
+  prime: () => voice?.mouth.prime(),
+});
+document.addEventListener('keydown', keys.keydown);
+document.addEventListener('keyup', keys.keyup);
+
+// ---------------------------------------------------------------- connection (AC-52) and "Jarvis has stopped"
+let serverMisses = 0;
+let wasOffline = false;
+function showStopped(v) {
+  if (v) statsEditor.close();                        // it would cover the message; its numbers are already saved
+  $('hudRoot').inert = v;                            // nothing behind the message can be pressed or reopened
+  $('stopped').hidden = !v;
+}
+
+async function checkConnection() {
+  try {
+    const h = await getHealth();
+    serverMisses = 0;
+    if (!$('stopped').hidden) { showStopped(false); location.reload(); return; }
+    const off = !h.online || navigator.onLine === false;
+    if (off !== wasOffline) {
+      wasOffline = off;
+      ui.setOffline(off);
+      controller?.setOffline(off);
+      if (!off) ui.toast('Back online.');
+    }
+  } catch {
+    // Two misses in a row: the Jarvis helper on the Mac isn't running.
+    if (++serverMisses >= 2) { showStopped(true); controller?.setOffline(true); }
+  }
+}
+setInterval(checkConnection, 5000);
+window.addEventListener('online', checkConnection);
+window.addEventListener('offline', checkConnection);
+
+// ---------------------------------------------------------------- the drawing loop (the only one)
+// If drawing averages more than this over 90 frames, the orb gets lighter (fewer particles).
+const FRAME_BUDGET_MS = 9;
+let last = performance.now(), orbLevel = 0, outLevel = 0, inLevel = 0, cost = 0, frames = 0, lightened = 0;
+
+/** Levels rise fast and fall more slowly, so the light follows speech without flickering. */
+const follow = (level, target, dt) => level + (target - level) * (1 - Math.exp(-dt * (target > level ? 22 : 7)));
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  if (document.hidden) return;                       // nothing to see: draw nothing
+  const speaking = !!voice && !!controller && controller.state === 'speaking';
+  // The orb follows Jarvis's real voice, never the microphone (AC-12). A muted reply gets a soft
+  // movement of the orb with no sound (process-map.md, flow 2); the OUT trace only shows real sound.
+  const out = speaking ? voice.mouth.level(now) : 0;
+  const soft = speaking && settings.muted && !out ? 0.35 * Math.abs(Math.sin(now / 180)) : 0;
+  outLevel = follow(outLevel, out, dt);
+  orbLevel = follow(orbLevel, out || soft, dt);
+  inLevel = follow(inLevel, voice && controller && controller.inConversation ? voice.mic.level() : 0, dt);
+  const t0 = performance.now();
+  engine.draw(dt, { orb: orbLevel, out: outLevel, inn: inLevel }, reduced());
+  cost += performance.now() - t0;
+  if (++frames >= 90) {
+    if (cost / frames > FRAME_BUDGET_MS && lightened < 3) { engine.lighten(); lightened++; }
+    cost = 0; frames = 0;
+  }
+}
+
+panels.setStats(shownStats(loadStats(settings)), { countUp: true });
+stage.layout({ instant: true });
+panels.start();
+requestAnimationFrame((now) => {
+  $('hudRoot').classList.add('on');                  // fades in over 0.7 s
+  panels.startCountUp();
+  loop(now);
+});
+start();
