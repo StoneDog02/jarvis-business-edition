@@ -1,6 +1,11 @@
 // Google Calendar and Gmail through the `gws` command-line tool that is already signed in on
 // this computer. Jarvis never holds a Google key: gws keeps its own login.
 //
+// Each call names the Google account it is for, as a gws config folder (server/google-profiles.js
+// picks it). gws is told to use that folder and nothing else: inherited tokens and credential files
+// are removed, gcloud's login is blocked, and it runs in an empty folder so no .env is picked up.
+// An account with no login in its folder is refused here; it never falls back to another one.
+//
 // Two separate runners, so reading can never turn into writing:
 //   createGoogle        reads only: the methods in READ_METHODS. The tools get this one.
 //   createGoogleWriter  writes only: the methods in WRITE_METHODS. Only server/approvals.js (the
@@ -20,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { PROJECT_DIR } from './config.js';
 
 // The gws commands the tools may run. All of them only read.
 export const READ_METHODS = Object.freeze([
@@ -47,6 +53,53 @@ export const UPLOAD_METHODS = Object.freeze(['drive files create']);
 
 export const GOOGLE_TIMEOUT_MS = 15_000;
 export const GOOGLE_MAX_BYTES = 4 * 1024 * 1024;
+
+// Anything here could make gws answer as a different account than the folder it was given.
+const OTHER_LOGINS = [
+  'GOOGLE_WORKSPACE_CLI_TOKEN', 'GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE', 'GOOGLE_WORKSPACE_CLI_CLIENT_ID',
+  'GOOGLE_WORKSPACE_CLI_CLIENT_SECRET', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_WORKSPACE_PROJECT_ID',
+];
+export const LOGIN_FILES = Object.freeze(['credentials.enc', 'credentials.json']);
+
+/** Is there a saved login in this gws config folder? */
+export const hasLogin = (dir) => !!dir && LOGIN_FILES.some((f) => fs.existsSync(path.join(dir, f)));
+
+/**
+ * The environment gws runs with for one account. `keyring` keeps gws's own key setting from .env
+ * (with the wrong one it can't read the login, and deletes it).
+ */
+export function gwsEnv(dir, { keyring = '', base = process.env } = {}) {
+  const env = { ...base };
+  for (const k of OTHER_LOGINS) delete env[k];
+  env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR = dir;
+  // A file that is never there: gws stops with "sign in" instead of using gcloud's login.
+  env.GOOGLE_APPLICATION_CREDENTIALS = path.join(dir, 'no-other-login');
+  if (keyring) env.GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND = keyring;
+  return env;
+}
+
+let emptyDir = null;
+/** An empty private folder for gws to run in (it reads any .env in its folder or above). */
+export function gwsWorkDir() {
+  if (!emptyDir || !fs.existsSync(emptyDir)) emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-gws-'));
+  return emptyDir;
+}
+
+/** How to start gws: the program, and anything that goes before its arguments. */
+export function gwsCommand(configured) {
+  let bin = resolveGwsPath(configured);
+  if (bin.includes(path.sep) && !path.isAbsolute(bin)) bin = path.resolve(PROJECT_DIR, bin);
+  // A stand-in gws written in JavaScript (test mode) runs with this same Node, so it works
+  // even when "node" isn't on the PATH.
+  return bin.endsWith('.js') ? [process.execPath, [bin]] : [bin, []];
+}
+
+function isInstalled(configured) {
+  const [file, pre] = gwsCommand(configured);
+  if (pre.length) return fs.existsSync(pre[0]);
+  if (file.includes(path.sep)) return fs.existsSync(file);
+  return String(process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, file)));
+}
 
 export class GoogleError extends Error {
   constructor(kind, detail = '') {
@@ -107,8 +160,8 @@ export function parseAnswer(stdout, { allowEmpty = false } = {}) {
  * Resolves with gws's JSON answer, or rejects with a GoogleError. Logs only the kind, the method,
  * the exit code and the time taken.
  */
-function runner({ allowed, list, gwsPath, logs, run, timeoutMs, maxBytes }) {
-  return function call(method, params = {}, body = undefined, upload = undefined) {
+function runner({ allowed, list, gwsPath, keyring, logs, run, timeoutMs, maxBytes }) {
+  return function call(method, params = {}, body = undefined, upload = undefined, profile = null) {
     if (!allowed.includes(method)) {
       logs?.error('google', `refused a method that is not on the ${list} list (${String(method).slice(0, 60)})`);
       return Promise.reject(new GoogleError('google-error', 'method not allowed'));
@@ -124,15 +177,35 @@ function runner({ allowed, list, gwsPath, logs, run, timeoutMs, maxBytes }) {
       || !path.isAbsolute(upload.path) || !/\.html$/i.test(upload.path) || upload.contentType !== 'text/html')) {
       return Promise.reject(new GoogleError('google-error', 'upload not allowed'));
     }
-    const bin = resolveGwsPath(gwsPath());
-    // A stand-in gws written in JavaScript (test mode) runs with this same Node, so it works
-    // even when "node" isn't on the PATH.
-    const [file, pre] = bin.endsWith('.js') ? [process.execPath, [bin]] : [bin, []];
+    const dir = profile?.dir;
+    if (!hasLogin(dir)) {
+      const kind = isInstalled(gwsPath()) ? 'google-login' : 'google-missing';
+      logs?.error('google', `${kind} from "${method}" (no login saved for this account)`);
+      return Promise.reject(new GoogleError(kind));
+    }
+    const [file, pre] = gwsCommand(gwsPath());
+    // gws only uploads from the folder it runs in, so an upload is copied into one of its own.
+    let cwd;
+    let copy = null;
+    try {
+      cwd = gwsWorkDir();
+      if (upload !== undefined) {
+        cwd = fs.mkdtempSync(path.join(cwd, 'upload-'));
+        copy = path.join(cwd, path.basename(upload.path));
+        fs.copyFileSync(upload.path, copy);
+        fs.chmodSync(copy, 0o600);
+      }
+    } catch (e) {
+      logs?.error('google', `google-error from "${method}" (could not prepare, ${e.code || 'error'})`);
+      return Promise.reject(new GoogleError('google-error', 'could not prepare'));
+    }
+    const tidy = () => { if (copy) fs.rmSync(cwd, { recursive: true, force: true }); };
     const args = [...pre, ...method.split(' '), '--params', JSON.stringify(params), ...(body !== undefined ? ['--json', JSON.stringify(body)] : []),
-      ...(upload !== undefined ? ['--upload', upload.path, '--upload-content-type', upload.contentType] : [])];
+      ...(copy ? ['--upload', copy, '--upload-content-type', upload.contentType] : [])];
     const started = Date.now();
     return new Promise((resolve, reject) => {
-      run(file, args, { timeout: timeoutMs, maxBuffer: maxBytes, windowsHide: true }, (err, stdout = '', stderr = '') => {
+      run(file, args, { timeout: timeoutMs, maxBuffer: maxBytes, windowsHide: true, cwd, env: gwsEnv(dir, { keyring: keyring() }) }, (err, stdout = '', stderr = '') => {
+        tidy();
         const ms = Date.now() - started;
         if (err) {
           const kind = failureKind(err, `${stdout}\n${stderr}`);
@@ -158,20 +231,21 @@ function runner({ allowed, list, gwsPath, logs, run, timeoutMs, maxBytes }) {
  * The reader the tools use: only the methods in READ_METHODS.
  * @param gwsPath   () => the configured GWS_PATH ('' for the default places); read on each call,
  *                  so a change in .env applies after "Check again" without a restart
+ * @param keyring   () => GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND from settings, or ''
  * @param logs      Jarvis's logs (only kinds, methods, exit codes and times are written)
  * @param run       execFile, or a stand-in in tests
  */
-export function createGoogle({ gwsPath = () => '', logs = null, run = execFile, timeoutMs = GOOGLE_TIMEOUT_MS, maxBytes = GOOGLE_MAX_BYTES } = {}) {
-  const call = runner({ allowed: READ_METHODS, list: 'read', gwsPath, logs, run, timeoutMs, maxBytes });
+export function createGoogle({ gwsPath = () => '', keyring = () => '', logs = null, run = execFile, timeoutMs = GOOGLE_TIMEOUT_MS, maxBytes = GOOGLE_MAX_BYTES } = {}) {
+  const call = runner({ allowed: READ_METHODS, list: 'read', gwsPath, keyring, logs, run, timeoutMs, maxBytes });
   // Reads never carry a body.
-  return { call: (method, params = {}) => call(method, params) };
+  return { call: (method, params = {}, profile = null) => call(method, params, undefined, undefined, profile) };
 }
 
 /**
  * The writer: only the methods in WRITE_METHODS. Created in server/app.js and handed only to the
  * approval executor (server/approvals.js); the tools never receive it (tested).
  */
-export function createGoogleWriter({ gwsPath = () => '', logs = null, run = execFile, timeoutMs = GOOGLE_TIMEOUT_MS, maxBytes = GOOGLE_MAX_BYTES } = {}) {
-  const call = runner({ allowed: WRITE_METHODS, list: 'write', gwsPath, logs, run, timeoutMs, maxBytes });
-  return { write: (method, params, body, upload) => call(method, params, body, upload) };
+export function createGoogleWriter({ gwsPath = () => '', keyring = () => '', logs = null, run = execFile, timeoutMs = GOOGLE_TIMEOUT_MS, maxBytes = GOOGLE_MAX_BYTES } = {}) {
+  const call = runner({ allowed: WRITE_METHODS, list: 'write', gwsPath, keyring, logs, run, timeoutMs, maxBytes });
+  return { write: (method, params, body, upload, profile = null) => call(method, params, body, upload, profile) };
 }

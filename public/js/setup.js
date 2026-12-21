@@ -2,6 +2,7 @@
 // Claude key, voice, microphone, and the Anthropic Console safety net (AC-48, AC-50, AC-51).
 
 import { setupSteps, openStep } from './setup-steps.js';
+import { getScope } from './scope.js';
 import { getStatus } from './api.js';
 import { microphonePermission } from './voice/mic.js';
 
@@ -147,7 +148,7 @@ function safetyBody(showHow) {
 /** The Google step's status: one tiny read through Jarvis on this computer. */
 async function googleNow() {
   try {
-    const res = await fetch('/api/google/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const res = await fetch('/api/google/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope: getScope() || undefined }) });
     const out = await res.json();
     if (out.ok) return 'ok';
     return ['google-login', 'google-permission', 'google-missing'].includes(out.kind) ? out.kind : 'unreachable';

@@ -20,9 +20,23 @@ Version 1.0.0
 
 The **Workspace** menu at the top keeps separate parts of your life apart: Personal, BODYiQ and Freelance
 (which has its own **Project** menu). Each has its own memory, conversations, instructions and, apart from
-Personal, business pages. Your keys, Google sign-in, voice, spending limit and reminders are shared, and so
-is the short **Profile**, which only changes when you type in it. Google is one account, so any workspace can
-read the same calendar and email.
+Personal, business pages. Your keys, voice, spending limit and reminders are shared, and so is the short **Profile**,
+which only changes when you type in it.
+
+### A different Google account per workspace
+
+The account you signed in with at Step 8 is the default, and every workspace uses it until you choose
+otherwise. To give a workspace or project its own, open it, then **Business → Google** (**Workspace → Google**
+in Personal) and click **Connect a different account**. A project uses its own account if it has one, else its
+workspace's, else the default. An account that is disconnected shows as not connected; it never switches to
+another one by itself.
+
+- Calendar, email and Drive follow the workspace you are in. Meeting heads-ups cover every connected account.
+- Changing an account starts a fresh chat and cancels approval cards made under the old one.
+- Use **Reconnect** in Jarvis rather than Terminal when you change accounts.
+- Extra sign-ins are kept in `business-data/google/`, encrypted by `gws`, and never go into git.
+- If your Google Cloud app is in "Testing", add each new address as a test user. Google then asks you to sign
+  in again after 7 days.
 
 To change the list of workspaces, edit `server/workspace-seed.js`.
 
@@ -152,8 +166,9 @@ Jarvis reads Google through Google's free command-line tool, `gws`, on this Mac.
    - If `gws` says it needs a Google Cloud project or "client" first, follow the tool's own guide for that,
      step by step, explaining each screen. The person clicks and confirms everything themselves.
 5. In Jarvis, open **Business → Setup** and click **Check again** next to Google.
+6. Other accounts for other workspaces are added inside Jarvis, on the **Google** tab. They sign in themselves.
 
 ## If something goes wrong later
-- "Google login expired": run `gws auth login -s drive,gmail,sheets,docs,calendar` again. They sign in themselves.
+- "Google sign-in needed": open that workspace, then **Business → Google** and click **Reconnect**. They sign in themselves.
 - Any key problem: in Jarvis, open **Business → Setup** and click **Check my setup**. They can paste a new key there.
 - Jarvis doesn't open: check the Terminal window from Step 5 is still open, or double-click **Start Jarvis** again.

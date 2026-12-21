@@ -5,6 +5,7 @@ import http from 'node:http';
 import { fakeWebFetch, fakeCertInfo } from './business/fake-web.js';
 import { renderWithChrome } from './business/web.js';
 import path from 'node:path';
+import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { PROJECT_DIR, DATA_DIR } from './config.js';
 import { createApp, readSettings } from './app.js';
@@ -69,6 +70,17 @@ const alertSettings = createSettingsStore({ root: dataRoot, logs });
 const spend = createSpendMeter({ root: dataRoot, settings: alertSettings, now: clock.now, logs, safetyCap: MAX_CALLS_PER_REPLY });
 if (fake && !process.env.FAKE_GWS_RECORD) process.env.FAKE_GWS_RECORD = path.join(dataRoot, 'fake-gws-writes.jsonl');
 const fakeGwsPath = () => process.env.GWS_PATH || path.join(PROJECT_DIR, 'server', 'fake-gws.js');
+// The default Google account is the login gws already has, used where it is. Test mode has a
+// made-up one of its own, so it never touches the real one.
+const standIn = fake && !process.env.GWS_PATH;
+const fakeAccountDir = path.join(dataRoot, 'google', 'stand-in-default');
+const googleDefaultDir = standIn ? fakeAccountDir : (config) => config.gwsConfigDir || path.join(os.homedir(), '.config', 'gws');
+if (standIn) {
+  fs.mkdirSync(fakeAccountDir, { recursive: true, mode: 0o700 });
+  for (const [name, text] of [['credentials.enc', '{"email":"sam@example.com"}'], ['client_secret.json', '{}']]) {
+    if (!fs.existsSync(path.join(fakeAccountDir, name))) fs.writeFileSync(path.join(fakeAccountDir, name), text, { mode: 0o600 });
+  }
+}
 // Business Edition: the owner's details and the About your business page (business-data/business/).
 // business-data/ gets its own .gitignore ("*") before anything is saved in it.
 ensurePrivateDir(DATA_DIR);
@@ -86,7 +98,9 @@ try {
     port, dataRoot, logs, activity, clock, reminders, alertSettings, alertsRoot: dataRoot, spend,
     // Keys pasted on the setup screen go into this project's .env (a copy of the old one is kept as .env.backup).
     envPath: envFile,
-    loadSettings: () => readSettings(envFile),
+    googleDefaultDir,
+    // With the stand-in, signing in and asking who is signed in use it too, never the real gws.
+    loadSettings: () => ({ ...readSettings(envFile), ...(standIn ? { gwsPath: fakeGwsPath() } : {}) }),
     setupChecks: fake ? 'fake' : 'real',
     // Test mode: a stand-in website, certificate and domain registry, so nothing leaves this computer.
     // Real use: sites built with JavaScript are read through Chrome in the background.
@@ -140,7 +154,8 @@ server.listen(port, '127.0.0.1', () => {
   openInBrowser();
 });
 
-function shutdown() { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1000).unref(); }
+// A sign-in left half done is stopped and its folder removed.
+function shutdown() { app.google.cancel(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1000).unref(); }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 process.on('SIGHUP', shutdown); // the Terminal window was closed

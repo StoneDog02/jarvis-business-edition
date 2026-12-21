@@ -91,13 +91,26 @@ export function leadView(l, now) {
  * @param google   the read-only runner ({ call })
  * @param brain    () => the metered brain ({ complete })
  * @param business the business store (owner, About notes)
+ * @param account  () => { id, email } of the Google account in use: what was found in another is dropped
  */
-export function createLeads({ root = null, google, brain, business, now = () => Date.now(), logs = null } = {}) {
+export function createLeads({ root = null, google, brain, business, now = () => Date.now(), logs = null, account = null } = {}) {
   const file = root ? path.join(root, 'business', 'leads.json') : null;
-  let data = { checkedAt: 0, seen: {}, leads: [] };
+  const empty = () => ({ checkedAt: 0, seen: {}, leads: [] });
+  let data = empty();
   try { if (file) data = { ...data, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* first run */ }
   let running = null;
   const save = () => writeJsonFile(root, file, data, logs, 'leads');
+
+  /** Enquiries belong to the mailbox they came from. Unmarked ones date from the default account. */
+  function sameAccount() {
+    if (!account) return;
+    const now_ = account();
+    const was = data.google || { id: 'default', email: '' };
+    const moved = was.id !== now_.id || (!!was.email && !!now_.email && was.email !== now_.email);
+    if (moved) data = empty();
+    data.google = { id: now_.id, email: now_.email || (moved ? '' : was.email) };
+    if (moved) save();
+  }
 
   async function getMeta(id) {
     return google.call('gmail users messages get', {
@@ -122,6 +135,8 @@ export function createLeads({ root = null, google, brain, business, now = () => 
   }
 
   async function check() {
+    sameAccount();
+    const mine = data;
     const list = await google.call('gmail users messages list', { userId: 'me', q: INBOX_QUERY, maxResults: MAX_SCAN });
     const ids = (list.messages || []).map((m) => String(m.id)).filter((id) => /^[A-Za-z0-9_-]{6,64}$/.test(id));
     const fresh = ids.filter((id) => !Object.hasOwn(data.seen, id));
@@ -130,6 +145,8 @@ export function createLeads({ root = null, google, brain, business, now = () => 
       for (const id of fresh) metas.push(await getMeta(id));
       const block = metas.map((m) => `<email id="${m.id}">\nFrom: ${header(m, 'From')}\nReply-To: ${header(m, 'Reply-To')}\nSubject: ${header(m, 'Subject')}\nPreview: ${decodeEntities(m.snippet || '')}\n</email>`).join('\n');
       const answer = await brain().complete({ system: LEADS_SYSTEM, content: `<emails>\n${block}\n</emails>`, maxTokens: 2000, task: 'leads' });
+      sameAccount();
+      if (data !== mine) throw Object.assign(new Error('account changed'), { kind: 'google-error' });
       const found = parseLeads(answer.text, fresh);
       if (!found) throw Object.assign(new Error('unreadable'), { kind: 'unreadable' });
       const byId = new Map(found.map((f) => [f.id, f]));
@@ -160,18 +177,20 @@ export function createLeads({ root = null, google, brain, business, now = () => 
   }
 
   function view() {
+    sameAccount();
     const t = now();
     const items = data.leads.filter((l) => !l.dismissed).map((l) => leadView(l, t))
       .sort((a, b) => (b.waiting - a.waiting) || (a.answered - b.answered) || (b.receivedAt - a.receivedAt));
     return { checkedAt: data.checkedAt || null, items, waiting: items.filter((i) => i.waiting).length, open: items.filter((i) => !i.answered).length };
   }
 
-  const find = (id) => data.leads.find((l) => l.id === String(id) && !l.dismissed);
+  const find = (id) => { sameAccount(); return data.leads.find((l) => l.id === String(id) && !l.dismissed); };
 
   return {
     view,
     /** Look at the inbox (reused if checked in the last 10 minutes, unless forced). */
     async refresh({ force = false } = {}) {
+      sameAccount();
       if (!force && data.checkedAt && now() - data.checkedAt < FRESH_MS) return { ok: true, ...view() };
       running ||= check().finally(() => { running = null; });
       try {
@@ -223,6 +242,6 @@ export function createLeads({ root = null, google, brain, business, now = () => 
     /** After a send was approved, the lead counts as answered. */
     markAnswered(id) { const l = find(id); if (l) { l.answered = true; save(); } },
 
-    reset() { data = { checkedAt: 0, seen: {}, leads: [] }; },
+    reset() { data = empty(); },
   };
 }

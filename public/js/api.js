@@ -198,7 +198,7 @@ export async function activityList() {
 /** "Check again" after signing in to Google: { ok, actions } or { ok: false, kind }. */
 export async function checkGoogle() {
   try {
-    const res = await post('/api/google/check', { sessionId });
+    const res = await post('/api/google/check', { sessionId, scope: getScope() || undefined });
     return await res.json();
   } catch {
     return { ok: false, kind: 'server-down' };

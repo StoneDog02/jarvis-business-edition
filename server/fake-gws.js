@@ -19,6 +19,11 @@
 // A sent email whose subject contains "send fails" is recorded, then this process ends without an
 // answer: an unknown result after the send went through (Jarvis must check, not send again).
 // Anything else fails like gws does for bad arguments (exit 3).
+// Accounts: the account is whoever is named in <GOOGLE_WORKSPACE_CLI_CONFIG_DIR>/credentials.enc
+// (sam@example.com if that says nothing). Any other account's events and subjects end in
+// "[address]", so tests can see whose data they got. "auth status" answers with the address;
+// "auth login" signs in FAKE_GWS_LOGIN_EMAIL (default work@example.org), or fails or waits for
+// ever when FAKE_GWS_LOGIN_MODE is "fail" or "hang".
 // Test mode (Step 4a): with FAKE_GWS_SOON_AT (a time in ms, set by the server) the calendar also has
 // meetings a few minutes after it, so heads-ups can be seen: "Call with Ali" 12 minutes after, with a
 // Google Meet link and four guests; "Budget sync" 15 minutes after, which he declined; "Coffee with
@@ -47,13 +52,24 @@ const apiError = (code, message, status) => { out({ error: { code, message, stat
 // ---------------------------------------------------------------- the record of writes
 const RECORD = process.env.FAKE_GWS_RECORD
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'business-data', 'test-mode', 'fake-gws-writes.jsonl');
-function writes() {
+const allWrites = () => {
   try { return fs.readFileSync(RECORD, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
-}
+};
+// Each account sees only its own changes.
+function writes() { return allWrites().filter((w) => (w.account || 'sam@example.com') === ACCOUNT); }
 function record(entry) {
   fs.mkdirSync(path.dirname(RECORD), { recursive: true });
-  fs.appendFileSync(RECORD, JSON.stringify({ at: new Date().toISOString(), method, ...entry }) + '\n');
+  fs.appendFileSync(RECORD, JSON.stringify({ at: new Date().toISOString(), method, account: ACCOUNT, ...entry }) + '\n');
 }
+
+// ---------------------------------------------------------------- which account
+const CONFIG = process.env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR || '';
+function signedIn() {
+  try { return JSON.parse(fs.readFileSync(path.join(CONFIG, 'credentials.enc'), 'utf8')).email || 'sam@example.com'; } catch { return 'sam@example.com'; }
+}
+const ACCOUNT = signedIn();
+const mark = (text) => (ACCOUNT === 'sam@example.com' ? text : `${text} [${ACCOUNT}]`);
+
 /** A raw email's headers and text (base64url, as Jarvis builds it). */
 function readRaw(raw) {
   const msg = Buffer.from(String(raw || ''), 'base64url').toString('utf8');
@@ -113,7 +129,7 @@ const SENT = { sentreply1: { threadId: '18f0a1b2c3d4e5f6', ago: 40 * HOUR, from:
 function message(id, format) {
   const e = EMAILS[id] || LEAD_EMAILS[id] || SENT[id];
   if (!e) apiError(404, 'Requested entity was not found.', 'NOT_FOUND');
-  const headers = [{ name: 'From', value: e.from }, { name: 'Subject', value: e.subject }, { name: 'To', value: 'Sam Taylor <sam@example.com>' },
+  const headers = [{ name: 'From', value: e.from }, { name: 'Subject', value: mark(e.subject) }, { name: 'To', value: 'Sam Taylor <sam@example.com>' },
     { name: 'Date', value: new Date(now - e.ago).toUTCString() }, { name: 'Message-ID', value: e.messageId }];
   const base = { id, threadId: e.threadId || id, labelIds: SENT[id] ? ['SENT'] : ['UNREAD', 'IMPORTANT', 'INBOX'], snippet: e.text.replace(/\s+/g, ' ').slice(0, 120).replace(/'/g, '&#39;'), internalDate: String(now - e.ago) };
   if (format === 'metadata') return { ...base, payload: { headers } };
@@ -192,7 +208,7 @@ function events(timeMin, timeMax) {
     base.push(...dayEvents(day, !base.length));
   }
   base.push(...soonEvents());
-  const inRange = applyWrites(base).filter((e) => e.status !== 'cancelled' && endOf(e) > from && startOf(e) < to).sort((a, b) => startOf(a) - startOf(b));
+  const inRange = applyWrites(base).map((e) => (e.summary ? { ...e, summary: mark(e.summary) } : e)).filter((e) => e.status !== 'cancelled' && endOf(e) > from && startOf(e) < to).sort((a, b) => startOf(a) - startOf(b));
   return params.maxResults ? inRange.slice(0, params.maxResults) : inRange;
 }
 
@@ -212,6 +228,19 @@ function oneEvent(id) {
 
 // ---------------------------------------------------------------- answers
 switch (method) {
+  case 'auth status':
+    out({ auth_method: 'oauth2', token_valid: true, user: ACCOUNT });
+    break;
+  case 'auth login -s drive,gmail,sheets,docs,calendar': {
+    const mode = process.env.FAKE_GWS_LOGIN_MODE;
+    process.stderr.write('Open this URL in your browser to authenticate:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=stand-in&state=not-a-real-one\n\n');
+    if (mode === 'fail') fail(2, 'access_denied');
+    if (mode === 'hang') { await new Promise((r) => setTimeout(r, 60_000)); break; }
+    const email = process.env.FAKE_GWS_LOGIN_EMAIL || 'work@example.org';
+    fs.writeFileSync(path.join(CONFIG, 'credentials.enc'), JSON.stringify({ email, at: Date.now(), n: Math.random() }), { mode: 0o600 });
+    out({ status: 'success', account: email });
+    break;
+  }
   case 'calendar events list':
     out({ kind: 'calendar#events', items: events(params.timeMin, params.timeMax) });
     break;
@@ -264,6 +293,8 @@ switch (method) {
     // Business Edition quotes: a new Google Doc made from an uploaded HTML file. Recorded only.
     const upload = flag('--upload');
     if (!body?.name || body.mimeType !== 'application/vnd.google-apps.document' || !upload || flag('--upload-content-type') !== 'text/html') apiError(400, 'Bad Request', 'INVALID_ARGUMENT');
+    // Like gws: only a file inside the folder it is running in.
+    if (!fs.realpathSync(upload).startsWith(fs.realpathSync(process.cwd()) + path.sep)) fail(3, '--upload resolves outside the current directory');
     if (!fs.existsSync(upload)) apiError(400, 'The upload file is missing.', 'INVALID_ARGUMENT');
     record({ params, body, upload: { path: upload, bytes: fs.statSync(upload).size } });
     const id = `doc${writes().length}`;

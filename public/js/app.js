@@ -6,7 +6,8 @@ import { createStage } from './stage.js';
 import { connectControlsBar } from './controls-bar.js';
 import { createStatsEditor } from './stats-editor.js';
 import { createSettings } from './chat-mode.js';
-import { createUI, GWS_LOGIN } from './ui.js';
+import { createUI } from './ui.js';
+import { createGoogleTab, googleStatus } from './google-tab.js';
 import { createConversation } from './conversation.js';
 import { chooseVoice, wantsFlux } from './voice/index.js';
 import { browserEarSupported } from './voice/browser.js';
@@ -63,7 +64,7 @@ const ui = createUI({
     else if (action === 'check-connection') checkConnection();
     else if (action === 'open-conversation') memoryPage.open({ conversationId: arg });
     else if (action === 'google-check') checkGoogleAgain();
-    else if (action === 'copy-gws') navigator.clipboard?.writeText(GWS_LOGIN).then(() => ui.toast('Copied.'), () => {});
+    else if (action === 'google-open') businessPage.open('google');
     // Step 4b, the Paused notice (AC-46). Continuing past the limit always needs this second click.
     else if (action === 'spend-raise') settingsPage.open({ limit: true });
     // The question takes the Paused notice's place (one amber notice at a time), and Cancel puts it back.
@@ -129,6 +130,7 @@ const businessPage = createBusinessPage({
     createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
     createWebsiteTab(),
     createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
+    createGoogleTab({ scope: getScope }),
     createPrivacyTab(),
   ],
 });
@@ -330,6 +332,7 @@ async function start() {
     if (workspace.kind === 'personal') { $('businessBtn').textContent = 'Workspace'; $('businessBtn').title = 'Instructions, profile, leads, setup and privacy'; }
     else setTimeout(autoWebsiteCheck, 4000);
   }
+  googleStatus(getScope()).then((g) => { $('tGoogle').textContent = g.connected ? g.account || 'Connected' : 'Not connected'; }).catch(() => {});
   let status;
   try {
     status = await getStatus(false);

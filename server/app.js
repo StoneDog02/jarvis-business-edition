@@ -18,6 +18,7 @@ import { createMemoryStore, REDACTED } from './memory.js';
 import { findTool } from './tools/index.js';
 import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
+import { createGoogleProfiles } from './google-profiles.js';
 import { createApprovals, approvalAnswer, APPROVAL_MS, TIMED_OUT_LINE, KINDS } from './approvals.js';
 import { createActivity, activityRow } from './activity.js';
 import { notePeople, addressesIn } from './tools/people.js';
@@ -135,6 +136,11 @@ export function createApp({
   // executor. With a stand-in reader (tests) and no writer given, every write is refused, so a
   // test can never reach the real Google by accident.
   googleWriter = null,
+  // gws's own config folder, holding the default account. server/index.js passes the real one;
+  // null (the default) means no default account, so a test can never use the real login.
+  googleDefaultDir = null,
+  // Starting `gws auth login` (tests may watch it).
+  googleSignInMs,
   // The Activity record (AC-35). server/index.js passes the one in data/; the default keeps it in
   // working memory, so tests never touch data/.
   activity = createActivity(),
@@ -213,10 +219,30 @@ export function createApp({
   migrateToWorkspaces(dataRoot, logs);
   const workspaces = createWorkspaceStore({ root: dataRoot, logs });
   const profile = createProfileStore({ root: dataRoot, logs });
-  const googleReader = google || createGoogle({ gwsPath: () => services.config.gwsPath, logs });
+  const gwsSettings = { gwsPath: () => services.config.gwsPath, keyring: () => services.config.gwsKeyring, logs };
+  const googleReader = google || createGoogle(gwsSettings);
   const writer = googleWriter || (google
     ? { write: async () => { throw new GoogleError('google-missing', 'no writer in this setup'); } }
-    : createGoogleWriter({ gwsPath: () => services.config.gwsPath, logs }));
+    : createGoogleWriter(gwsSettings));
+  // Which Google account each workspace uses (server/google-profiles.js).
+  const accounts = createGoogleProfiles({
+    root: dataRoot, defaultDir: () => (typeof googleDefaultDir === 'function' ? googleDefaultDir(services.config) : googleDefaultDir) || '',
+    workspaces, ...gwsSettings, ...(googleSignInMs ? { signInMs: googleSignInMs } : {}),
+  });
+  /**
+   * The reader for one workspace's account. An answer that arrives after the account changed is
+   * thrown away. `stamp`: also refuse if it has changed since then.
+   */
+  const readerFor = (scope, stamp = null) => ({
+    async call(method, params) {
+      const account = accounts.resolve(scope);
+      if (stamp && account.stamp !== stamp) throw new GoogleError('google-error', 'account changed');
+      const out = await googleReader.call(method, params, account);
+      if (accounts.resolve(scope).stamp !== account.stamp) throw new GoogleError('google-error', 'account changed');
+      return out;
+    },
+  });
+  void accounts.identify('default');
   const sessions = createSessions();
   /** A line for Claude, sent with their next message (what happened on the card meanwhile). */
   function noteFor(sessionId, text) {
@@ -225,7 +251,7 @@ export function createApp({
     if (meta.actionNotes.length > 10) meta.actionNotes.shift();
   }
   const approvals = createApprovals({
-    writer, reader: googleReader, activity, logs, timeoutMs: approvalMs, ...(recheckMs ? { recheckMs } : {}),
+    writer, reader: googleReader, activity, logs, accountFor: (scope) => accounts.resolve(scope || DEFAULT_SCOPE), timeoutMs: approvalMs, ...(recheckMs ? { recheckMs } : {}),
     onNote: noteFor,
     onDone(a, answer) {
       // A new event gets a ref, so "move it to 4" can find it.
@@ -239,7 +265,9 @@ export function createApp({
   // Reminders coming due, meeting heads-ups and the morning brief (server/alerts.js). The spoken
   // brief is Claude's, in one reply with no tools; if Claude can't be reached, code says it instead.
   const alerts = createAlerts({
-    root: alertsRoot, reminders, settings: alertSettings, google: googleReader, now: clock.now, logs, spend,
+    root: alertsRoot, reminders, settings: alertSettings, now: clock.now, logs, spend,
+    accounts: () => accounts.inUse().map((a) => ({ ...a, reader: readerFor(a.scope) })),
+    briefAccount: (scope) => ({ stamp: accounts.resolve(scope || workspaces.active()).stamp, reader: readerFor(scope || workspaces.active()) }),
     // Business Edition: the brief starts with customer enquiries waiting for a reply, those of
     // the workspace whose window asked (they are saved there and nowhere else).
     getLeads: async (scopeId) => { const { leads } = contextFor(scopeId || workspaces.active()); return services.brain.ready ? leads.refresh() : leads.view(); },
@@ -361,21 +389,21 @@ export function createApp({
   });
 
   // ---- Business Edition endpoints (/api/business/...)
-  const googleStatus = async () => {
+  const googleStatus = async (scope) => {
     try {
-      await googleReader.call('calendar events list', { calendarId: 'primary', maxResults: 1, timeMin: new Date().toISOString(), fields: 'items(id)' });
+      await readerFor(scope || workspaces.active()).call('calendar events list', { calendarId: 'primary', maxResults: 1, timeMin: new Date().toISOString(), fields: 'items(id)' });
       return 'ok';
     } catch (err) {
       return ['google-login', 'google-permission', 'google-missing'].includes(err.kind) ? err.kind : 'unreachable';
     }
   };
-  const realChecks = () => ({
+  const realChecks = (scope) => ({
     claude: makeClaudeCreditCheck(),
     claudeModel: () => services.brain.checkKey(),
     voice: makeElevenCheck(fetchImpl),
     voiceModel: () => services.voice.checkKey(),
     ears: (key) => checkEarsKey(key),
-    google: googleStatus,
+    google: () => googleStatus(scope),
   });
   // ---- Workspaces: each has its own memory, business pages, leads, website report and quotes,
   // all built on its own folder (server/workspaces.js). Made when first needed.
@@ -392,7 +420,7 @@ export function createApp({
       scope, parent, memory, business,
       // The lead spotter reads with the read-only runner; a reply is only ever proposed, as the
       // usual email approval card, and sent only after the owner's yes on it.
-      leads: createLeads({ root, google: googleReader, brain: () => services.brain, business, now: clock.now, logs }),
+      leads: createLeads({ root, google: readerFor(scope.id), account: () => accounts.resolve(scope.id), brain: () => services.brain, business, now: clock.now, logs }),
       // The website check only looks (GET/HEAD, certificate, public registry). Not for Personal.
       website: scope.kind === 'personal' ? null : createWebsiteCheck({ root, business, fetchImpl: webFetch, certInfo, expiry: domainExpiry, render: webRender, now: clock.now, logs }),
       quotes: createQuotes({ root, business, brain: () => services.brain, now: clock.now, logs }),
@@ -416,8 +444,19 @@ export function createApp({
   /** A chat stays in the workspace it started in. Null if the request names a different one. */
   function pin(sessionId, scope) {
     const convo = sessions.get(sessionId);
-    convo.meta.scope ||= scope.id;
-    return convo.meta.scope === scope.id ? convo : null;
+    const meta = convo.meta;
+    meta.scope ||= scope.id;
+    if (meta.scope !== scope.id) return null;
+    // A different Google account: the chat starts afresh, so nothing read from the old one carries over.
+    const { stamp } = accounts.resolve(scope.id);
+    if (meta.google && meta.google !== stamp) {
+      convo.clear();
+      for (const k of ['people', 'eventRefs', 'eventIds', 'nextEventRef', 'actionNotes']) delete meta[k];
+      meta.conversationId = null;
+      meta.pendingForget = null;
+    }
+    meta.google = stamp;
+    return convo;
   }
 
   const leadProblem = (err) => ({ ok: false, kind: err.kind === 'paused' ? 'paused' : err.kind === 'key' ? 'key' : String(err.kind || '').startsWith('google') ? err.kind : 'claude' });
@@ -451,6 +490,7 @@ export function createApp({
       // Only a card: the Drive file is made by the approval executor after the owner's yes.
       const sessionId = String(body.sessionId || '');
       if (!sessionId) return [400, { ok: false, kind: 'bad' }];
+      await accounts.identify(accounts.resolve(scope.id).id);
       const out = quotes.driveDraft(String(body.id || ''));
       if (!out.ok) return [409, out];
       if (!pin(sessionId, scope)) return [409, { ok: false, kind: 'scope' }];
@@ -468,6 +508,7 @@ export function createApp({
       if (!dataRoot) return [409, { ok: false, kind: 'no-folder' }];
       const out = deleteData(dataRoot);
       contexts.clear();
+      accounts.cancel();
       for (const s of [profile, reminders, alerts]) s.reset();
       workspaces.save();
       sessions.clear();
@@ -503,14 +544,16 @@ export function createApp({
       const convo = pin(sessionId, scope);
       if (!convo) return [409, { ok: false, kind: 'scope' }];
       const meta = convo.meta;
+      await accounts.identify(accounts.resolve(scope.id).id);
+      const account = accounts.resolve(scope.id);
       if (target.viaForm) notePeople(meta, [{ address: target.address, name: target.name }]);
       const input = target.viaForm
         ? { reply_to_email_id: null, to: [target.address], subject: /^re:/i.test(target.subject) ? target.subject : `Re: ${target.subject}`, text: String(body.text || '') }
         : { reply_to_email_id: target.emailId, to: [], subject: null, text: String(body.text || '') };
       try {
         const out = await proposeEmailTool.run(input, {
-          google: googleReader, session: meta, now: clock.now,
-          propose: (draft) => approvals.propose(sessionId, { ...draft, scope: scope.id }),
+          google: readerFor(scope.id, account.stamp), session: meta, now: clock.now,
+          propose: (draft) => approvals.propose(sessionId, { ...draft, scope: scope.id, account }),
         });
         const views = (out.events || []).filter((e) => e.type === 'action').map((e) => e.action);
         if (!views.length) return [409, { ok: false, kind: 'card', problem: String(out.result || '').slice(0, 300) }];
@@ -523,7 +566,7 @@ export function createApp({
   const businessApi = createBusinessApi({
     profile, envPath, logs, reload: () => reload(), brain: () => services.brain, webFetch, webRender, helpUrl,
     config: () => services.config,
-    checks: () => (setupChecks === 'real' ? realChecks() : (setupChecks && typeof setupChecks === 'object' ? setupChecks : FAKE_CHECKS)),
+    checks: (ws) => (setupChecks === 'real' ? realChecks(ws?.scope.id) : (setupChecks && typeof setupChecks === 'object' ? setupChecks : FAKE_CHECKS)),
     features: { ...leadHandlers, ...websiteHandlers, ...quoteHandlers, ...privacyHandlers, ...businessFeatures },
   });
 
@@ -636,6 +679,9 @@ export function createApp({
     if (notice) emit(notice);
 
     let written = '';
+    // The account this reply reads from, and that any card it makes is tied to.
+    await accounts.identify(accounts.resolve(scope.id).id);
+    const account = accounts.resolve(scope.id);
     try {
       // AC-55: the model picked in the window, but only from the allow-list (never a free string).
       const model = MODEL_CHOICES.includes(body.model) ? body.model : services.config.model;
@@ -651,10 +697,10 @@ export function createApp({
         // Tools get the Google reader, a way to put up a card, and the Activity record to read:
         // never the writer, and never a way to approve.
         const out = await tool.run(input, {
-          store: memory, session: meta, newId: () => `p${++proposalNo}`, google: googleReader,
+          store: memory, session: meta, newId: () => `p${++proposalNo}`, google: readerFor(scope.id, account.stamp),
           reminders, now: clock.now, scope: scope.id, labelOf: (id) => workspaces.label(id),
           propose: (draft) => {
-            const made = approvals.propose(body.sessionId, { ...draft, scope: scope.id });
+            const made = approvals.propose(body.sessionId, { ...draft, scope: scope.id, account });
             if (made.action) madeHere.push(made.action.id);
             return made;
           },
@@ -944,13 +990,42 @@ export function createApp({
           case '/api/google/check': {
             // "Check again" after signing in to Google (AC-30): one tiny read, nothing shown.
             try {
-              await googleReader.call('calendar events list', { calendarId: 'primary', maxResults: 1, timeMin: new Date().toISOString(), fields: 'items(id)' });
+              const scope = scopeOf(body);
+              if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
+              await readerFor(scope.id).call('calendar events list', { calendarId: 'primary', maxResults: 1, timeMin: new Date().toISOString(), fields: 'items(id)' });
               void alerts.refreshCalendar({ force: true });   // heads-ups can come again
               // Cards that failed on the login are "Ready again": they need a fresh approval.
               send(res, 200, { ok: true, actions: approvals.readyAgain(String(body.sessionId || '')) });
             } catch (err) {
               send(res, 200, { ok: false, kind: err.kind || 'google-error' });
             }
+            return;
+          }
+          // ---- Google accounts, one workspace or project at a time (server/google-profiles.js)
+          case '/api/google/status':
+          case '/api/google/connect':
+          case '/api/google/confirm':
+          case '/api/google/cancel':
+          case '/api/google/disconnect':
+          case '/api/google/relink':
+          case '/api/google/assign': {
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
+            const act = url.pathname.slice('/api/google/'.length);
+            // Never swap a login while an approved change is being made with it.
+            if (['confirm', 'disconnect', 'assign', 'relink'].includes(act) && approvals.anyRunning()) { send(res, 409, { ok: false, kind: 'busy-action' }); return; }
+            const out = act === 'connect' ? accounts.begin(scope.id)
+              : act === 'confirm' ? accounts.confirm(String(body.pending || ''))
+                : act === 'cancel' ? accounts.cancel()
+                  : act === 'disconnect' ? accounts.disconnect(scope.id)
+                    : act === 'relink' ? accounts.relink()
+                      : act === 'assign' ? accounts.assign(scope.id, String(body.profile || ''))
+                        : { ok: true };
+            if (['confirm', 'disconnect', 'assign', 'relink'].includes(act)) {
+              approvals.dropStale();
+              alerts.accountsChanged();
+            }
+            send(res, out.ok ? 200 : 409, { ...out, ...await accounts.view(scope.id) });
             return;
           }
           case '/api/action': {
@@ -1149,6 +1224,7 @@ export function createApp({
   handle.upgrade = listen.upgrade;
   // server/index.js reads the calendar every few minutes while Jarvis runs (meeting heads-ups).
   handle.alerts = alerts;
+  handle.google = accounts;
   handle.spend = spend;
   handle.workspaces = workspaces;
   return handle;

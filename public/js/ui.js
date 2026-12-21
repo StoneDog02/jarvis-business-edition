@@ -29,10 +29,6 @@ export const LOOKUP_LABELS = { calendar: 'Checking your calendar', email: 'Searc
 // The transcript and the Activity page keep the result.
 export const RESULT_SHOWN_MS = 10000;
 
-// Signing in to Google again (AC-30, errors.html 2: the Terminal way, because gws asks its
-// questions in Terminal). The scopes are the ones the owner's other gws uses need too.
-export const GWS_LOGIN = 'gws auth login -s drive,gmail,sheets,docs,calendar';
-
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -99,27 +95,14 @@ function noticeContent(kind, data = {}) {
         : `I couldn’t read my memory file, so I’ve started a fresh one. Nothing was deleted: the old file is in the jarvis folder, under data → memory → ${data.file || 'facts.unreadable…'}.`,
       buttons: [['Dismiss', 'dismiss']], amber: true };
     case 'google-login': return {
-      title: 'Google login expired',
-      text: 'I can’t see your calendar or email until you sign in to Google again. Everything else keeps working. To sign in:',
-      steps: [
-        'Press Cmd + Space, type Terminal, and press Return.',
-        'Paste the line below into Terminal and press Return. If Terminal shows a list of choices, just press Return again.',
-        'On the Google page that opens, choose your account and click Allow (and Continue if it says the app isn’t verified).',
-        'Come back here and click Check again.',
-      ],
-      code: GWS_LOGIN,
-      buttons: [['Check again', 'google-check'], ['Copy the line', 'copy-gws'], ['Dismiss', 'dismiss']], amber: true };
+      // Signing in is done per workspace, on the Google tab (AC-30).
+      title: 'Google sign-in needed',
+      text: `I can’t see ${data.account ? `the ${data.account} calendar or email` : 'the calendar or email for this workspace'} until you sign in to Google again. Everything else keeps working. Open Google settings and click Reconnect.`,
+      buttons: [['Open Google settings', 'google-open'], ['Check again', 'google-check'], ['Dismiss', 'dismiss']], amber: true };
     case 'google-permission': return {
       title: 'Google permission needed',
-      text: 'Google hasn’t given Jarvis permission to do that, so nothing was sent or changed. To fix it, sign in to Google again and allow everything Jarvis asks for:',
-      steps: [
-        'Press Cmd + Space, type Terminal, and press Return.',
-        'Paste the line below into Terminal and press Return. If Terminal shows a list of choices, just press Return again.',
-        'On the Google page that opens, choose your account. If it shows tick boxes, tick all of them (reading and sending email, and your calendar). Then click Allow (and Continue if it says the app isn’t verified).',
-        'Come back here and click Check again. Then approve the card again.',
-      ],
-      code: GWS_LOGIN,
-      buttons: [['Check again', 'google-check'], ['Copy the line', 'copy-gws'], ['Dismiss', 'dismiss']], amber: true };
+      text: 'Google hasn’t given Jarvis permission to do that, so nothing was sent or changed. Open Google settings, click Reconnect, and tick every box Google shows. Then ask me again.',
+      buttons: [['Open Google settings', 'google-open'], ['Check again', 'google-check'], ['Dismiss', 'dismiss']], amber: true };
     case 'voice-in': return {
       text: 'I couldn’t hear that. The listening service had a problem. Try again, or type your message.',
       buttons: [['Try again', 'talk']] };
@@ -421,6 +404,7 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
       body.appendChild(pre);
     }
     card.appendChild(body);
+    if (view.account) card.appendChild(el('p', 'small dim', `Google account: ${view.account}`));
     if (view.note) card.appendChild(el('p', 'anote', view.note));
     const row = el('div', 'btns');
     for (const [label, decision, primary] of view.buttons) {

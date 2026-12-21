@@ -68,6 +68,9 @@ export function readConfig(env = process.env) {
     openBrowser: env.JARVIS_NO_BROWSER !== '1',
     // Where the Google Workspace command-line tool is ('' = ~/.local/bin/gws, then the PATH).
     gwsPath: clean(env.GWS_PATH),
+    // gws's own settings, honoured when they are in .env (gws itself no longer reads that file for us).
+    gwsConfigDir: clean(env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR),
+    gwsKeyring: clean(env.GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND),
   };
 }
 

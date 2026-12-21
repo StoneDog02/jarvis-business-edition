@@ -16,6 +16,10 @@
 //
 // Every change is written to the Activity record (server/activity.js). The logs get only kinds,
 // states and timings.
+//
+// Each card is tied to one Google account at one revision (server/google-profiles.js). If the
+// account is connected, reconnected, disconnected or reassigned before the owner's yes, the card
+// is cancelled: nothing is ever sent through an account that changed after the card was prepared.
 
 import { KINDS, hhmm } from './activity.js';
 
@@ -115,9 +119,10 @@ export function deepFreeze(o) {
  * @param activity  { record(entry) }
  * @param onNote(sessionId, text)  a line for Claude with their next message ("The owner clicked Approve…")
  * @param onDone(action)           after something really changed (new events get a ref)
+ * @param accountFor(scope)        { stamp, email, dir } of the Google account a workspace uses now
  */
 export function createApprovals({ writer, reader, activity, logs = null, now = Date.now, timeoutMs = APPROVAL_MS, recheckMs = RECHECK_MS,
-  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {} } = {}) {
+  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {}, accountFor = null } = {}) {
   const actions = new Map();
   const timeouts = new Map();
   const timedOut = new Map();     // sessionId -> action id that just timed out (for a late "yes")
@@ -149,6 +154,20 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
   /** Is the 5 minutes up? (Checked on every answer, not only by the timer.) */
   const lapsed = (a) => a.state === 'waiting' && now() >= a.expiresAt;
 
+  const changed = (a) => !!a.account && accountFor(a.scope).stamp !== a.account.stamp;
+  /** The account changed under an open card: Cancelled, and it can't be tried again. */
+  function voided(a) {
+    disarm(a);
+    a.state = 'cancelled';
+    a.cancel = { at: now(), reason: 'account' };
+    save(a); log(a, 'cancelled-account');
+    onNote(a.sessionId, `The approval card for ${aboutText(a)} was cancelled because the Google account changed, so ${KINDS[a.kind].nothing}.`);
+  }
+  const stillOpen = (a) => a.state === 'waiting' || (a.state === 'failed' && !a.closed);
+  /** After any account change: cancel every open card prepared under the old one. */
+  function dropStale() { for (const a of actions.values()) if (stillOpen(a) && changed(a)) voided(a); }
+  const anyRunning = () => [...actions.values()].some((a) => a.state === 'running');
+
   /** The card that is open in this window (waiting, or failed with a way to try again), if any. */
   function openFor(sessionId) {
     for (const a of actions.values()) {
@@ -171,9 +190,12 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
       const before = old && old.kind === draft.kind ? old.card.lines.find((o) => o.label === l.label) : null;
       return before && before.value !== l.value ? { ...l, changed: true } : l;
     });
+    const scope = draft.scope ?? null;
+    // `draft.account`: the account the details were read from, when that was before now.
+    const account = draft.account ?? (accountFor ? accountFor(scope) : null);
     const a = {
-      id, sessionId, kind: draft.kind, proposedAt: now(), expiresAt: 0, state: 'waiting', mode: 'send',
-      scope: draft.scope ?? null, card: deepFreeze({ ...draft.card, lines }), plan: deepFreeze(draft.plan), facts: deepFreeze(draft.facts),
+      id, sessionId, account: account ? deepFreeze({ stamp: account.stamp, email: account.email || '' }) : null, kind: draft.kind, proposedAt: now(), expiresAt: 0, state: 'waiting', mode: 'send',
+      scope, card: deepFreeze({ ...draft.card, lines }), plan: deepFreeze(draft.plan), facts: deepFreeze(draft.facts),
       approvals: [], fresh: true, asked: false, updated: !!old, ready: false,
     };
     actions.set(id, a);
@@ -218,6 +240,10 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     const fresh = a.state === 'waiting' && (decision === 'approve' || (decision === 'draft' && a.kind === 'email'));
     const again = a.state === 'failed' && !a.closed && a.failure === 'error' && decision === 'retry';
     if (!fresh && !again) return { stale: true, view: view(a) };
+    if (changed(a)) {
+      voided(a);
+      return { action: a, view: view(a), say: `The Google account changed, so I cancelled that and ${k.nothing}. Ask me again if you still want it.` };
+    }
     // From here on it can't be approved again: one step, before anything that waits.
     a.state = 'running';
     disarm(a);
@@ -239,8 +265,10 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
   /** Run the stored request, exactly once. Never retries. */
   async function execute(a) {
     const req = a.mode === 'draft' ? a.plan.draft : a.plan.send;
+    const account = a.account ? accountFor(a.scope) : null;
     try {
-      const answer = await writer.write(req.method, req.params, req.body, req.upload);
+      // Taken in the same step as the revision check in decide(): the account can't differ.
+      const answer = await writer.write(req.method, req.params, req.body, req.upload, account);
       finish(a, answer, false);
     } catch (err) {
       const kind = err?.kind;
@@ -252,11 +280,11 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
       const clearNo = Number.isInteger(err?.status) && err.status >= 400 && err.status < 500;
       if (a.plan.check.messageId && !clearNo) {
         // An email has no id that makes a repeat harmless, so "not found yet" is never "not sent".
-        if (await recheck(a)) finish(a, null, true);
+        if (await recheck(a, account)) finish(a, null, true);
         else { a.state = 'unknown'; a.result = { at: now() }; }
         return;
       }
-      const found = await check(a);
+      const found = await check(a, account);
       if (found === true) finish(a, null, true);
       else if (found === false) fail(a, 'error');
       else { a.state = 'unknown'; a.result = { at: now() }; }
@@ -270,27 +298,29 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
   function fail(a, reason) { a.state = 'failed'; a.failure = reason; a.result = { at: now() }; }
 
   /** Search for the email a few times over about 30 s; true as soon as it shows up. */
-  async function recheck(a) {
+  async function recheck(a, account) {
     for (const wait of recheckMs) {
       if (wait) await new Promise((r) => setTimeout(r, wait));
-      if (await check(a) === true) return true;
+      if (await check(a, account) === true) return true;
     }
     return false;
   }
 
   /** Did it happen after all? true, false, or null when that can't be told either. */
-  async function check(a) {
+  async function check(a, account) {
+    // Looking in a different account would prove nothing.
+    if (a.account && accountFor(a.scope).stamp !== a.account.stamp) return null;
     const c = a.plan.check;
     // A new Drive file has no search Jarvis may run (reads are calendar and Gmail only): say so instead.
     if (a.kind === 'drive-save') return null;
     try {
       if (c.messageId) {
-        const out = await reader.call('gmail users messages list', { userId: 'me', q: `rfc822msgid:${c.messageId.replace(/[<>]/g, '')} in:anywhere`, maxResults: 1 });
+        const out = await reader.call('gmail users messages list', { userId: 'me', q: `rfc822msgid:${c.messageId.replace(/[<>]/g, '')} in:anywhere`, maxResults: 1 }, account);
         return Array.isArray(out.messages) && out.messages.length > 0;
       }
       let ev;
       try {
-        ev = await reader.call('calendar events get', { calendarId: 'primary', eventId: c.eventId });
+        ev = await reader.call('calendar events get', { calendarId: 'primary', eventId: c.eventId }, account);
       } catch (err) {
         if (err?.status === 404 || err?.status === 410) return a.kind === 'event-remove';
         throw err;
@@ -320,7 +350,10 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
 
   /** After "Check again" works: cards that failed on the login are ready again, needing a fresh yes. */
   function readyAgain(sessionId) {
-    const out = [];
+    // Cards from an account that has changed are cancelled, and shown as such.
+    const stale = [...actions.values()].filter((a) => a.sessionId === sessionId && stillOpen(a) && changed(a));
+    for (const a of stale) voided(a);
+    const out = stale.map(view);
     for (const a of actions.values()) {
       if (a.sessionId !== sessionId || a.state !== 'failed' || a.closed || !['google-login', 'google-permission'].includes(a.failure)) continue;
       a.state = 'waiting'; a.ready = true; a.fresh = false; a.asked = false;
@@ -346,7 +379,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     const k = KINDS[a.kind];
     const v = {
       id: a.id, kind: a.kind, state: a.state, title: k.title, lines: a.card.lines, text: a.card.text ?? null, buttons: [], status: '', note: '', link: null,
-      summary: a.facts.short, how: a.approvals.at(-1)?.by === 'said' ? 'said' : a.approvals.length ? 'clicked' : null, replaces: a.updated,
+      summary: a.facts.short, account: a.account?.email || null, how: a.approvals.at(-1)?.by === 'said' ? 'said' : a.approvals.length ? 'clicked' : null, replaces: a.updated,
     };
     switch (a.state) {
       case 'waiting':
@@ -382,7 +415,8 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
         break;
       case 'cancelled':
         v.status = 'Cancelled';
-        v.note = a.cancel?.reason === 'timeout' ? `No answer for 5 minutes, so ${k.nothing}.`
+        v.note = a.cancel?.reason === 'account' ? `The Google account changed, so ${k.nothing}.`
+          : a.cancel?.reason === 'timeout' ? `No answer for 5 minutes, so ${k.nothing}.`
           : a.cancel?.reason === 'interrupted' ? `Cancelled: interrupted, so ${k.nothing}.` : `${cap(k.nothing)}.`;
         break;
       case 'replaced':
@@ -393,7 +427,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     return v;
   }
 
-  return { propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText };
+  return { dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText };
 }
 
 // ---------------------------------------------------------------- the Activity record (AC-35)
@@ -402,7 +436,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
 export function snapshot(a) {
   return {
     id: a.id, kind: a.kind, proposedAt: a.proposedAt, state: a.state, mode: a.mode,
-    facts: a.facts, scope: a.scope ?? null, card: { title: KINDS[a.kind].title, lines: a.card.lines, text: a.card.text ?? null },
+    facts: a.facts, scope: a.scope ?? null, account: a.account?.email || null, card: { title: KINDS[a.kind].title, lines: a.card.lines, text: a.card.text ?? null },
     approvals: a.approvals, cancel: a.cancel || null, failure: a.failure || null,
     result: a.result ? { at: a.result.at, afterAll: !!a.result.afterAll } : null,
     replacedAt: a.replacedAt || null,

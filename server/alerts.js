@@ -276,12 +276,17 @@ const DISMISS_BTN = ['Dismiss', 'dismiss'];
  * @param root       data folder, or null (working memory only: the tests)
  * @param reminders  the reminder store (server/reminders.js)
  * @param settings   the settings store above
- * @param google     the Google reader ({ call }); reads only
+ * @param google     the Google reader ({ call }); reads only. `accounts` / `briefAccount` take its place
+ *                   when workspaces have their own accounts
  * @param now        () => ms (the test clock in test mode)
  * @param speakBrief async (request text) => the spoken brief, from Claude (server/app.js)
  * @param spend      the spending meter (server/spend.js), for the 80% warning (AC-45)
  */
-export function createAlerts({ root = null, reminders, settings, google, now = Date.now, logs = null, speakBrief = null, spend = null, getLeads = null, labelOf = () => '' } = {}) {
+export function createAlerts({ root = null, reminders, settings, google, now = Date.now, logs = null, speakBrief = null, spend = null, getLeads = null, labelOf = () => '',
+  // Heads-ups watch every connected account: () => [{ id, label, stamp, reader }].
+  accounts = null,
+  // The brief reads only its own workspace's account: scope => { stamp, reader }.
+  briefAccount = null } = {}) {
   const tagged = (text, scope) => (labelOf(scope) ? `${text} · ${labelOf(scope)}` : text);
   const file = root ? path.join(root, 'reminders', 'alerts.json') : null;
   const saved = readJsonFile(file, logs, 'alerts') || {};
@@ -294,12 +299,17 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   let meetings = [];               // the latest calendar read (working memory only)
   let calendarAt = -Infinity;      // when it was read
   let calendarProblem = null;      // 'login' | 'permission' | null
+  let problemLabel = '';           // which account that is, when there is more than one
   let reading = null;
+  let generation = 0;              // moves on when accounts change: older reads are thrown away
+  const calendars = new Map();     // account id -> { stamp, items }
+  const watched = () => (accounts ? accounts() : google ? [{ id: 'default', label: '', stamp: '', reader: google }] : []);
+  const briefStamp = (scope) => briefAccount?.(scope).stamp ?? '';
   // One morning brief per workspace (working memory only): each holds that workspace's enquiries,
   // so a window is only ever shown its own, even with two windows open.
   const briefs = new Map();        // scope -> { day, at, data, spoken }
   const building = new Map();      // scope -> the read in progress
-  const briefFor = (scope, t) => { const b = briefs.get(scope); return b && b.day === localDay(t) ? b : null; };
+  const briefFor = (scope, t) => { const b = briefs.get(scope); return b && b.day === localDay(t) && b.stamp === briefStamp(scope) ? b : null; };
 
   function persist() {
     const t = now();
@@ -312,25 +322,52 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   // ---- the calendar (read only, through the existing reader)
   async function refreshCalendar({ force = false } = {}) {
     const t = now();
-    if (!google || (!force && t - calendarAt < CALENDAR_EVERY_MS)) return;
+    const list = watched();
+    // A changed account is read again at once.
+    const moved = list.length !== calendars.size || list.some((a) => calendars.get(a.id)?.stamp !== a.stamp);
+    if (!list.length) { calendars.clear(); meetings = []; calendarProblem = null; return; }
+    if (!force && !moved && t - calendarAt < CALENDAR_EVERY_MS) return;
     if (reading) return reading;
-    reading = (async () => {
+    const mine = generation;
+    const job = (async () => {
       const started = Date.now();
-      try {
-        meetings = await readMeetings(google, new Date(t - CALENDAR_BEHIND_MS), new Date(t + CALENDAR_AHEAD_MS));
-        calendarProblem = null;
-        logs?.event?.({ type: 'alerts-calendar', events: meetings.length, ms: Date.now() - started });
-      } catch (err) {
-        // An expired login means no heads-ups (and the sign-in notice). Anything else (offline,
-        // Google slow): keep the calendar read earlier, so heads-ups still come (alerts.html 15).
-        if (err?.kind === 'google-login' || err?.kind === 'google-permission') { calendarProblem = err.kind === 'google-login' ? 'login' : 'permission'; meetings = []; }
-        logs?.event?.({ type: 'alerts-calendar', failed: err?.kind || 'error', ms: Date.now() - started });
-      } finally {
-        calendarAt = t;
-        reading = null;
-      }
-    })();
+      const results = await Promise.all(list.map(async (a) => {
+        const before = calendars.get(a.id)?.stamp === a.stamp ? calendars.get(a.id).items : [];
+        try {
+          return { a, items: await readMeetings(a.reader, new Date(t - CALENDAR_BEHIND_MS), new Date(t + CALENDAR_AHEAD_MS)) };
+        } catch (err) {
+          // An expired login means no heads-ups (and the sign-in notice). Anything else (offline,
+          // Google slow): keep the calendar read earlier, so heads-ups still come (alerts.html 15).
+          const login = err?.kind === 'google-login' || err?.kind === 'google-permission';
+          logs?.event?.({ type: 'alerts-calendar', failed: err?.kind || 'error', ms: Date.now() - started });
+          return { a, items: login ? [] : before, problem: login ? (err.kind === 'google-login' ? 'login' : 'permission') : null, failed: true };
+        }
+      }));
+      if (mine !== generation) return;
+      calendars.clear();
+      for (const r of results) calendars.set(r.a.id, { stamp: r.a.stamp, items: r.items });
+      const several = list.length > 1;
+      // The default account keeps the plain keys, so alerts already dismissed stay dismissed.
+      meetings = results.flatMap((r) => r.items.map((m) => ({ ...m, key: r.a.id === 'default' ? m.key : `${r.a.id}|${m.key}`, account: several ? r.a.label : '' })));
+      const bad = results.find((r) => r.problem);
+      // Offline says nothing new about a login already known to be out.
+      if (bad || !results.some((r) => r.failed)) { calendarProblem = bad?.problem ?? null; problemLabel = bad && several ? bad.a.label : ''; }
+      if (results.some((r) => !r.failed)) logs?.event?.({ type: 'alerts-calendar', events: meetings.length, ms: Date.now() - started });
+      calendarAt = t;
+    })().finally(() => { if (reading === job) reading = null; });
+    reading = job;
     return reading;
+  }
+
+  /** An account was connected, changed or removed: nothing read from before is kept. */
+  function accountsChanged() {
+    generation++;
+    reading = null;
+    calendarAt = -Infinity;
+    calendars.clear();
+    meetings = [];
+    calendarProblem = null;
+    briefs.clear();
   }
 
   // ---- the brief's lists, read when it is offered and again if older than 10 minutes
@@ -340,14 +377,17 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     const cached = briefFor(scope, t);
     if (cached && !fresh && t - cached.at < BRIEF_FRESH_MS) return cached.data;
     if (building.has(scope)) return building.get(scope);
+    const account = briefAccount?.(scope);
+    const reader = account?.reader ?? google;
+    const stamp = account?.stamp ?? '';
     const reading = (async () => {
       const [from, to] = dayBounds(t);
       const data = { day: dayName(new Date(t)), events: [], emails: [], reminders: [], google: null };
       try {
-        const events = await fetchEvents(google, from, to);
+        const events = await fetchEvents(reader, from, to);
         // Events they declined aren't part of their day.
         data.events = events.filter((e) => !e.declined).map((e) => ({ time: e.allDay ? 'All day' : `${clock(e.start)}–${clock(e.end)}`, title: e.title, place: e.location || '' }));
-        const { emails } = await findEmails(google, IMPORTANT_QUERY, IMPORTANT_MAX, t);
+        const { emails } = await findEmails(reader, IMPORTANT_QUERY, IMPORTANT_MAX, t);
         data.emails = emails.map((e) => ({ from: e.name, subject: e.subject, when: e.when, shown: shortWhen(e.when), preview: e.snippet }));
         // Business Edition: enquiries not answered yet (the lead spotter). A failure here leaves them out.
         if (getLeads) {
@@ -364,7 +404,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       data.reminders = reminders.open().filter((r) => r.dueAt >= +from && r.dueAt < +to)
         .map((r) => ({ time: hhmm(r.dueAt), text: tagged(shownText(r.text), r.scope), spoken: spokenTime(r.dueAt) }));
       const prev = briefFor(scope, t);
-      briefs.set(scope, { day, at: t, data, spoken: prev?.spoken && JSON.stringify(prev.data) === JSON.stringify(data) ? prev.spoken : null });
+      briefs.set(scope, { day, at: t, stamp, data, spoken: prev?.spoken && JSON.stringify(prev.data) === JSON.stringify(data) ? prev.spoken : null });
       return data;
     })().finally(() => { building.delete(scope); });
     building.set(scope, reading);
@@ -388,10 +428,10 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     else if (m.location) lines.push(m.location);
     if (m.guests.length) lines.push(withLine(m.guests));
     return {
-      key: m.key, kind: 'headsup', silent: !!rec.silent, quiet: !!rec.quiet, heading, title: m.title, lines,
+      key: m.key, kind: 'headsup', silent: !!rec.silent, quiet: !!rec.quiet, heading: m.account ? `${heading} · ${m.account}` : heading, title: m.title, lines,
       buttons: m.link ? [['Join call', 'join', true], SNOOZE_BTN, DISMISS_BTN] : [DISMISS_BTN, SNOOZE_BTN],
       link: m.link || null,
-      notify: { title: `Meeting in ${Math.max(0, mins)} minutes: ${m.title}`, body: `${lines[0]} · Click to open Jarvis` },
+      notify: { title: `${m.account ? `${m.account}: ` : ''}Meeting in ${Math.max(0, mins)} minutes: ${m.title}`, body: `${lines[0]} · Click to open Jarvis` },
     };
   }
   function briefCard(rec, t, scope) {
@@ -555,7 +595,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     if (changed || savedSeenAt == null || t - savedSeenAt > 30 * 1000 || t < savedSeenAt) persist();
     return {
       alerts: views(t, scope), away: state.away ? awayCard(t) : null, announce,
-      google: calendarProblem,
+      google: calendarProblem, googleAccount: problemLabel,
     };
   }
 
@@ -659,9 +699,9 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   }
 
   return {
-    poll, act, openBrief, showingKind, refreshCalendar,
+    poll, act, openBrief, showingKind, refreshCalendar, accountsChanged,
     /** Delete everything (Privacy page): forget what was shown; the file is already gone. */
-    reset() { state.records = {}; state.away = null; briefs.clear(); meetings = []; calendarAt = -Infinity; },
+    reset() { state.records = {}; state.away = null; accountsChanged(); },
     /** Test clock moved (test mode only): the jump is time Jarvis was open, not "away". */
     clockMoved(from) { if (state.lastSeenAt !== null && state.lastSeenAt >= from - AWAY_MS) state.lastSeenAt = now(); },
     /** The Reminders page and the reminder tools read reminders through this too. */

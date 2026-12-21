@@ -34,7 +34,7 @@ export function createBusinessApi(ctx) {
       ctx.reload();      // new keys work straight away, no restart
       return [200, { ok: true, saved: out.saved }];
     },
-    'setup/check': async () => [200, await checkSetup(ctx.config(), ctx.checks())],
+    'setup/check': async (_body, ws) => [200, await checkSetup(ctx.config(), ctx.checks(ws))],
     // ---- Feature 3: the About your business page
     'about/get': async (_body, ws) => [200, { about: ws.business.about(), sections: ABOUT_SECTIONS, site: ws.business.site(), business: ws.business.owner().business }],
     'about/save': async (body, ws) => {

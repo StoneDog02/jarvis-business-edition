@@ -9,7 +9,7 @@ export const DELETES = [
   'Quotes and website reports',
   'Jarvis’s own logs',
 ];
-export const KEEPS = 'Your keys, your settings (like quiet hours and the spending limit) and this month’s spending total, so the limit keeps protecting you.';
+export const KEEPS = 'Your keys, your Google sign-ins, your settings (like quiet hours and the spending limit) and this month’s spending total, so the limit keeps protecting you.';
 
 export function createPrivacyTab() {
   const st = { confirming: false, busy: false, msg: '' };

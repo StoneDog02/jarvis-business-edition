@@ -251,7 +251,7 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
       draw();
       for (const a of out.announce || []) arrived(a, out.alerts.find((v) => v.key === a.key));
       // No heads-ups while Google's login has expired: the usual sign-in notice says so (AC-30).
-      if (out.google === 'login' && googleShown !== 'login') ui.banner('google-login');
+      if (out.google === 'login' && googleShown !== 'login') ui.banner('google-login', { account: out.googleAccount });
       googleShown = out.google;
     } finally {
       busy = false;

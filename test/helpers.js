@@ -26,6 +26,14 @@ export function tempDir(t) {
   return dir;
 }
 
+/** A made-up ~/.config/gws with an account already signed in. */
+export function fakeGwsDir(t, email = 'sam@example.com') {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'credentials.enc'), JSON.stringify({ email }));
+  fs.writeFileSync(path.join(dir, 'client_secret.json'), JSON.stringify({ installed: { client_id: 'stand-in' } }));
+  return dir;
+}
+
 /** The parts of createApp that keep data, built on `dir` the way server/index.js builds them. */
 function stores(dir, logs) {
   const alertSettings = createSettingsStore({ root: dir, logs });
@@ -49,6 +57,10 @@ export async function startJarvis(t, { dir = tempDir(t), scope = 'bodyiq', ...ov
   const logs = createLogs(path.join(dir, 'logs'));
   const envPath = path.join(dir, 'test-settings.env');
   const brain = createFakeBrain({ delayMs: 0 });
+  // gws's own folder, holding the login from before workspaces had accounts. A stand-in: never
+  // the real ~/.config/gws.
+  const gwsDir = overrides.gwsDir || fakeGwsDir(t);
+  delete overrides.gwsDir;
   let app;
   const server = http.createServer((req, res) => app(req, res));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -58,7 +70,8 @@ export async function startJarvis(t, { dir = tempDir(t), scope = 'bodyiq', ...ov
     logs,
     ...stores(dir, logs),
     envPath,
-    loadSettings: () => readSettings(envPath),
+    googleDefaultDir: gwsDir,
+    loadSettings: () => ({ ...readSettings(envPath), gwsPath: FAKE_GWS, gwsConfigDir: '', gwsKeyring: '' }),
     makeBrain: () => brain,
     openUpstream: openFakeDeepgram,
     fakeEars: true,
@@ -110,5 +123,5 @@ export async function startJarvis(t, { dir = tempDir(t), scope = 'bodyiq', ...ov
     try { return fs.readFileSync(path.join(dir, 'fake-gws-writes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
   };
 
-  return { app, brain, dir, envPath, port, origin, post, get, say, googleWrites, close };
+  return { app, brain, dir, gwsDir, envPath, port, origin, post, get, say, googleWrites, close };
 }
