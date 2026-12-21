@@ -71,6 +71,7 @@ export function createQuotesTab({ sessionId, onCards }) {
 
   return {
     id: 'quotes',
+    businessOnly: true,
     label: 'Quotes',
     async load(_s, api) {
       const out = await api.bizPost('quotes/list');

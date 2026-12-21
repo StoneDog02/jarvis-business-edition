@@ -24,6 +24,14 @@
       <button data-mode="caption" aria-pressed="false">Caption</button>
       <button data-mode="open" aria-pressed="true">Open<span class="dotbadge" id="openDot" hidden></span></button>
     </div>
+    <label class="pick" title="Each workspace has its own memory and conversations">
+      <span class="lab">Workspace</span>
+      <select id="workspaceSel" aria-label="Workspace"></select>
+    </label>
+    <label class="pick" id="projectPick" title="Each project has its own memory and conversations" hidden>
+      <span class="lab">Project</span>
+      <select id="projectSel" aria-label="Project"></select>
+    </label>
     <label class="pick" title="Smarter is slower and costs more">
       <span class="lab">Model</span>
       <select id="modelSel" aria-label="Talking model. Smarter is slower and costs more."></select>
@@ -47,6 +55,7 @@
     <section class="pn p-clock" id="clock" aria-label="Connection">
       <div class="big num" aria-hidden="true"><span data-h="hhmm">00:00</span><s data-h="ss">:00</s></div>
       <div class="ln" aria-hidden="true">Sector 7G · cycle 0417</div>
+      <div class="ln live">Workspace <b id="tWorkspace">…</b></div>
       <div class="ln live">Link <span class="dotl" aria-hidden="true"></span><b id="tLink">Online</b></div>
       <div class="ln live">Last reply <b class="num" id="tLat">-- s</b></div>
       <!-- Step 4b: this month's estimated spend, always visible; it opens Settings at Spending -->

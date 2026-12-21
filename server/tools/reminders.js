@@ -46,13 +46,13 @@ export const setReminderTool = {
     },
   },
   needsApproval: false,   // Jarvis's own reminders (AC-36)
-  run(input, { reminders, now = Date.now }) {
+  run(input, { reminders, now = Date.now, scope = null }) {
     const text = cleanText(input.text);
     if (!text) return fail('Ask the owner what the reminder should say.');
     const t = now();
     const w = resolveWhen(when(input), t);
     if (w.error) return fail(w.error);
-    const r = reminders.add(text, w.at);
+    const r = reminders.add(text, w.at, scope);
     const line = setLine(r, w, t);
     return { result: said(line), say: line, needsReply: false, events: [{ type: 'reminder', kind: 'set', reminder: reminderView(r, t) }] };
   },
@@ -67,13 +67,13 @@ export const listRemindersTool = {
     input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   },
   needsApproval: false,
-  run(input, { reminders, now = Date.now }) {
+  run(input, { reminders, now = Date.now, labelOf = () => '' }) {
     const t = now();
     const open = reminders.open();
     if (!open.length) return { result: 'The owner has no reminders coming up. Tell them so in one short sentence.', needsReply: true };
     // Their own words, set by them: no markers needed, but still one line each.
-    const lines = open.map((r) => `- ${r.id}: ${shownText(r.text)}, ${whenLabel(r.state === 'snoozed' ? r.snoozeUntil : r.dueAt, t)}${r.state === 'snoozed' ? ' (snoozed)' : r.state === 'showing' ? ' (on screen now)' : r.state === 'missed' ? ' (missed while Jarvis was closed)' : ''}`);
-    return { result: `${open.length} reminder${open.length === 1 ? '' : 's'} (times 24-hour; say them naturally; the ids are only for change_reminder and cancel_reminder):\n${lines.join('\n')}`, needsReply: true };
+    const lines = open.map((r) => `- ${r.id}: ${shownText(r.text)}${labelOf(r.scope) ? ` [${labelOf(r.scope)}]` : ''}, ${whenLabel(r.state === 'snoozed' ? r.snoozeUntil : r.dueAt, t)}${r.state === 'snoozed' ? ' (snoozed)' : r.state === 'showing' ? ' (on screen now)' : r.state === 'missed' ? ' (missed while Jarvis was closed)' : ''}`);
+    return { result: `${open.length} reminder${open.length === 1 ? '' : 's'} (times 24-hour; say them naturally; the name in square brackets is the workspace it was set in; the ids are only for change_reminder and cancel_reminder):\n${lines.join('\n')}`, needsReply: true };
   },
 };
 

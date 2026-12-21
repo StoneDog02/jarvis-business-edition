@@ -12,10 +12,14 @@ import { ABOUT_SECTIONS } from './store.js';
  *   `features` lets later features (about, leads, website, quotes, privacy) add their own handlers.
  */
 export function createBusinessApi(ctx) {
+  // `ws` is the workspace the request came from: { scope, business, ... } (server/app.js).
   const handlers = {
-    'owner/get': async () => [200, { owner: ctx.business.owner(), helpUrl: ctx.helpUrl?.() || '' }],
+    'owner/get': async () => {
+      const { name, business } = ctx.profile.get();
+      return [200, { owner: { name, business }, helpUrl: ctx.helpUrl?.() || '' }];
+    },
     'owner/set': async (body) => {
-      const out = ctx.business.setOwner({ name: body.name, business: body.business });
+      const out = ctx.profile.setOwner({ name: body.name, business: body.business });
       return [out.ok ? 200 : 400, out];
     },
     'keys/save': async (body) => {
@@ -32,23 +36,26 @@ export function createBusinessApi(ctx) {
     },
     'setup/check': async () => [200, await checkSetup(ctx.config(), ctx.checks())],
     // ---- Feature 3: the About your business page
-    'about/get': async () => [200, { about: ctx.business.about(), sections: ABOUT_SECTIONS, site: ctx.business.site?.() || '' }],
-    'about/save': async (body) => {
-      const out = ctx.business.setAbout(body.sections && typeof body.sections === 'object' ? body.sections : {}, { by: 'owner', sources: Array.isArray(body.sources) ? body.sources : null });
-      if (typeof body.site === 'string') ctx.business.setSite?.(body.site);
+    'about/get': async (_body, ws) => [200, { about: ws.business.about(), sections: ABOUT_SECTIONS, site: ws.business.site(), business: ws.business.owner().business }],
+    'about/save': async (body, ws) => {
+      if (typeof body.business === 'string') ws.business.setBusinessName(body.business);
+      const out = ws.business.setAbout(body.sections && typeof body.sections === 'object' ? body.sections : {}, { by: 'owner', sources: Array.isArray(body.sources) ? body.sources : null });
+      if (typeof body.site === 'string') ws.business.setSite(body.site);
       return [out.ok ? 200 : 500, out];
     },
-    'about/draft': async (body) => {
+    'about/draft': async (body, ws) => {
       // A draft only: nothing is used in answers until the owner checks it and clicks Save.
       if (!ctx.brain().ready) return [409, { ok: false, kind: 'key' }];
-      const out = await draftAbout({ site: body.site, docs: body.docs, brain: ctx.brain(), fetchImpl: ctx.webFetch, render: ctx.webRender, owner: ctx.business.owner() });
+      const out = await draftAbout({ site: body.site, docs: body.docs, brain: ctx.brain(), fetchImpl: ctx.webFetch, render: ctx.webRender, owner: ws.business.owner() });
       if (!out.ok && out.kind !== 'nothing') ctx.logs?.error('about', `draft failed (${out.kind})`);
       return [out.ok ? 200 : out.kind === 'nothing' ? 400 : 502, out];
     },
   };
-  return async function handle(name, body) {
+  return async function handle(name, body, ws) {
     const fn = handlers[name] || ctx.features?.[name];
     if (!fn) return [404, { error: 'not found' }];
-    return fn(body || {});
+    // Personal has no business pages.
+    if (ws.scope.kind === 'personal' && /^(about|website|quotes)\//.test(name)) return [409, { ok: false, kind: 'personal' }];
+    return fn(body || {}, ws);
   };
 }

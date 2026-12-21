@@ -281,7 +281,8 @@ const DISMISS_BTN = ['Dismiss', 'dismiss'];
  * @param speakBrief async (request text) => the spoken brief, from Claude (server/app.js)
  * @param spend      the spending meter (server/spend.js), for the 80% warning (AC-45)
  */
-export function createAlerts({ root = null, reminders, settings, google, now = Date.now, logs = null, speakBrief = null, spend = null, getLeads = null } = {}) {
+export function createAlerts({ root = null, reminders, settings, google, now = Date.now, logs = null, speakBrief = null, spend = null, getLeads = null, labelOf = () => '' } = {}) {
+  const tagged = (text, scope) => (labelOf(scope) ? `${text} · ${labelOf(scope)}` : text);
   const file = root ? path.join(root, 'reminders', 'alerts.json') : null;
   const saved = readJsonFile(file, logs, 'alerts') || {};
   const state = {
@@ -294,8 +295,11 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   let calendarAt = -Infinity;      // when it was read
   let calendarProblem = null;      // 'login' | 'permission' | null
   let reading = null;
-  let brief = null;                // { day, at, data, spoken } for today (working memory only)
-  let briefBuilding = null;
+  // One morning brief per workspace (working memory only): each holds that workspace's enquiries,
+  // so a window is only ever shown its own, even with two windows open.
+  const briefs = new Map();        // scope -> { day, at, data, spoken }
+  const building = new Map();      // scope -> the read in progress
+  const briefFor = (scope, t) => { const b = briefs.get(scope); return b && b.day === localDay(t) ? b : null; };
 
   function persist() {
     const t = now();
@@ -330,11 +334,13 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   }
 
   // ---- the brief's lists, read when it is offered and again if older than 10 minutes
-  async function briefData(t = now(), { fresh = false } = {}) {
+  // Its enquiries are one workspace's (`scope`), so a list made for another is never reused.
+  async function briefData(t = now(), { fresh = false, scope = null } = {}) {
     const day = localDay(t);
-    if (brief && brief.day === day && !fresh && t - brief.at < BRIEF_FRESH_MS) return brief.data;
-    if (briefBuilding) return briefBuilding;
-    briefBuilding = (async () => {
+    const cached = briefFor(scope, t);
+    if (cached && !fresh && t - cached.at < BRIEF_FRESH_MS) return cached.data;
+    if (building.has(scope)) return building.get(scope);
+    const reading = (async () => {
       const [from, to] = dayBounds(t);
       const data = { day: dayName(new Date(t)), events: [], emails: [], reminders: [], google: null };
       try {
@@ -346,7 +352,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
         // Business Edition: enquiries not answered yet (the lead spotter). A failure here leaves them out.
         if (getLeads) {
           try {
-            const v = await getLeads();
+            const v = await getLeads(scope);
             data.leads = (v.items || []).filter((l) => !l.answered).slice(0, 8).map((l) => ({ name: l.name || l.address, what: l.what || l.subject, waiting: !!l.waiting, urgent: !!l.urgent }));
           } catch (err) { logs?.error('brief', `leads: ${err.kind || 'error'}`); }
         }
@@ -356,19 +362,20 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
         data.events = []; data.emails = [];
       }
       data.reminders = reminders.open().filter((r) => r.dueAt >= +from && r.dueAt < +to)
-        .map((r) => ({ time: hhmm(r.dueAt), text: shownText(r.text), spoken: spokenTime(r.dueAt) }));
-      const prev = brief && brief.day === day ? brief : null;
-      brief = { day, at: t, data, spoken: prev?.spoken && JSON.stringify(prev.data) === JSON.stringify(data) ? prev.spoken : null };
+        .map((r) => ({ time: hhmm(r.dueAt), text: tagged(shownText(r.text), r.scope), spoken: spokenTime(r.dueAt) }));
+      const prev = briefFor(scope, t);
+      briefs.set(scope, { day, at: t, data, spoken: prev?.spoken && JSON.stringify(prev.data) === JSON.stringify(data) ? prev.spoken : null });
       return data;
-    })().finally(() => { briefBuilding = null; });
-    return briefBuilding;
+    })().finally(() => { building.delete(scope); });
+    building.set(scope, reading);
+    return reading;
   }
 
   // ---- views: exactly what the page shows (alerts.html)
   function reminderCard(r, t, rec) {
     return {
       key: `rem|${r.id}`, kind: 'reminder', silent: !!rec.silent, quiet: !!rec.quiet,
-      heading: `Reminder · ${hhmm(r.dueAt)}`, title: shownText(r.text), lines: [],
+      heading: tagged(`Reminder · ${hhmm(r.dueAt)}`, r.scope), title: shownText(r.text), lines: [],
       buttons: [DISMISS_BTN, SNOOZE_BTN],
       notify: { title: `Reminder: ${shownText(r.text)}`, body: `${hhmm(r.dueAt)} · Click to open Jarvis` },
     };
@@ -387,8 +394,9 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       notify: { title: `Meeting in ${Math.max(0, mins)} minutes: ${m.title}`, body: `${lines[0]} · Click to open Jarvis` },
     };
   }
-  function briefCard(rec, t) {
-    const b = brief && brief.day === localDay(t) ? brief.data : null;
+  function briefCard(rec, t, scope) {
+    const brief = briefFor(scope, t);
+    const b = brief?.data ?? null;
     const base = { key: rec.key, kind: 'brief', silent: !!rec.silent, quiet: !!rec.quiet, heading: `Morning brief · ${dayName(new Date(t))}` };
     if (rec.state !== 'open') {
       return {
@@ -446,7 +454,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   }
 
   /** What is on screen now, newest first. Alerts whose event has gone (moved, cancelled) drop out. */
-  function views(t) {
+  function views(t, scope) {
     const out = [];
     for (const r of reminders.all()) {
       if (r.state !== 'showing') continue;
@@ -457,7 +465,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
         const m = meetings.find((x) => x.key === rec.key);
         if (m) out.push({ at: rec.shownAt, view: meetingCard(m, t, rec) });
       } else if (rec.kind === 'brief' && (rec.state === 'showing' || rec.state === 'open') && rec.day === localDay(t)) {
-        out.push({ at: rec.shownAt, view: briefCard(rec, t) });
+        out.push({ at: rec.shownAt, view: briefCard(rec, t, scope) });
       } else if (rec.kind === 'spend' && rec.state === 'showing' && spend?.view().state === 'warning') {
         // (Past 100% the Paused notice says it instead; under 80% again, after a raised limit, it's old news.)
         out.push({ at: rec.shownAt, view: spendCard(rec) });
@@ -471,7 +479,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
    * closed as missed, and returns { alerts, away, announce, google }. `announce` lists what has
    * just come up (chime, voice, notification), once: each is { key, say, silent }.
    */
-  async function poll() {
+  async function poll(scope = null) {
     const t = now();
     const since = state.lastSeenAt;
     const away = since != null && t - since > AWAY_MS;
@@ -521,12 +529,12 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     if (t >= atToday(t, cfg.briefTime) && !state.records[briefKey]) {
       const rec = { key: briefKey, kind: 'brief', day, at: t };
       state.records[briefKey] = rec;        // claimed first, so two asks at once offer it once
-      try { await briefData(t, { fresh: true }); } catch (err) { logs?.error('brief', err); }
+      try { await briefData(t, { fresh: true, scope }); } catch (err) { logs?.error('brief', err); }
       show(rec, t < atToday(t, '12:00') ? 'Morning. Want your brief?' : 'Your morning brief is ready. Want to hear it?');
       log({ kind: 'brief', state: 'offered', silent });
-    } else if (['showing', 'open'].includes(state.records[briefKey]?.state) && !(brief && brief.day === day)) {
+    } else if (['showing', 'open'].includes(state.records[briefKey]?.state) ) {
       // Still on screen after a restart: its lists are read again (they are never saved).
-      try { await briefData(t); } catch (err) { logs?.error('brief', err); }
+      try { await briefData(t, { scope }); } catch (err) { logs?.error('brief', err); }
     }
 
     // The 80% spending warning (AC-45): once a month, on screen and out loud (silent in quiet hours).
@@ -546,7 +554,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     // The "last seen" time is saved now and then (enough to spot a closed window after a restart).
     if (changed || savedSeenAt == null || t - savedSeenAt > 30 * 1000 || t < savedSeenAt) persist();
     return {
-      alerts: views(t), away: state.away ? awayCard(t) : null, announce,
+      alerts: views(t, scope), away: state.away ? awayCard(t) : null, announce,
       google: calendarProblem,
     };
   }
@@ -616,11 +624,12 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
    * The brief opened: 'show' (lists on screen, from code) or 'play' (also the spoken version,
    * written by Claude in one reply, or by code if Claude can't be reached). Returns { view, say }.
    */
-  async function openBrief(action) {
+  async function openBrief(action, scope = null) {
     const t = now();
     const rec = state.records[`brief|${localDay(t)}`];
     if (!rec || !['showing', 'open'].includes(rec.state)) return { ok: false };
-    const data = await briefData(t);
+    const data = await briefData(t, { scope });
+    const brief = briefFor(scope, t);
     rec.state = 'open';
     persist();
     let say = null;
@@ -637,7 +646,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       say = brief.spoken;
       log({ kind: 'brief', state: 'played', words: say.split(/\s+/).length });
     }
-    return { ok: true, view: briefCard(rec, t), say };
+    return { ok: true, view: briefCard(rec, t, scope), say };
   }
 
   /** Is this alert on screen right now (for a spoken answer)? Its kind, or null. */
@@ -652,7 +661,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   return {
     poll, act, openBrief, showingKind, refreshCalendar,
     /** Delete everything (Privacy page): forget what was shown; the file is already gone. */
-    reset() { state.records = {}; state.away = null; brief = null; meetings = []; calendarAt = -Infinity; },
+    reset() { state.records = {}; state.away = null; briefs.clear(); meetings = []; calendarAt = -Infinity; },
     /** Test clock moved (test mode only): the jump is time Jarvis was open, not "away". */
     clockMoved(from) { if (state.lastSeenAt !== null && state.lastSeenAt >= from - AWAY_MS) state.lastSeenAt = now(); },
     /** The Reminders page and the reminder tools read reminders through this too. */

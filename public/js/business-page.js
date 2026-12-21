@@ -4,10 +4,11 @@
 // goes back. Everything here is kept on this computer; wording follows docs/design-notes.md.
 
 import { checkRowsHtml, runSetupCheck } from './setup.js';
+import { getScope } from './scope.js';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 export async function bizPost(name, body = {}) {
-  const res = await fetch(`/api/business/${name}`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
+  const res = await fetch(`/api/business/${name}`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ scope: getScope() || undefined, ...body }) });
   let out = {};
   try { out = await res.json(); } catch { /* no body */ }
   return { ok: res.ok, status: res.status, ...out };
@@ -53,15 +54,18 @@ export async function documentFor(file) {
 }
 
 export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () => {}, onKeysSaved = () => {} }) {
+  // Which workspace is open, set by setContext: Personal has no About page.
+  let context = { kind: 'business', label: '' };
   let tab = 'about';
   let opener = null;
   const state = { about: null, sections: [], site: '', draft: null, docs: [], busy: false, msg: '', problems: [], saved: false, setupMsg: '', check: null, owner: null };
 
-  const TABS = [
-    { id: 'about', label: 'About your business', render: renderAbout, load: loadAbout },
+  const ALL_TABS = [
+    { id: 'about', label: 'About your business', render: renderAbout, load: loadAbout, businessOnly: true },
     ...extraTabs,
     { id: 'setup', label: 'Setup', render: renderSetup, load: loadSetup },
   ];
+  const tabsNow = () => ALL_TABS.filter((t) => !(t.businessOnly && context.kind === 'personal'));
 
   root.innerHTML = '';
   const sheet = document.createElement('div');
@@ -78,13 +82,13 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
 
   function frame(body) {
     sheet.innerHTML = `
-      <div class="mhead"><h1 id="bizTitle">Business</h1><span class="spacer"></span><button class="iconbtn" type="button" data-act="close">Close</button></div>
-      <div class="biztabs" role="tablist">${TABS.map((t) => `<button type="button" role="tab" class="biztab" data-tab="${t.id}" aria-selected="${t.id === tab}">${esc(t.label)}</button>`).join('')}</div>
+      <div class="mhead"><h1 id="bizTitle">${context.kind === 'personal' ? 'Workspace' : 'Business'}${context.label ? ` · ${esc(context.label)}` : ''}</h1><span class="spacer"></span><button class="iconbtn" type="button" data-act="close">Close</button></div>
+      <div class="biztabs" role="tablist">${tabsNow().map((t) => `<button type="button" role="tab" class="biztab" data-tab="${t.id}" aria-selected="${t.id === tab}">${esc(t.label)}</button>`).join('')}</div>
       <div class="bizbody" role="tabpanel" aria-live="polite">${body}</div>
       <p class="foot bizfoot">Kept on this computer. <a href="#" class="helplink" target="_blank" rel="noopener noreferrer" hidden></a></p>`;
   }
   function render() {
-    const t = TABS.find((x) => x.id === tab) || TABS[0];
+    const t = tabsNow().find((x) => x.id === tab) || tabsNow()[0];
     frame(t.render(state, api));
     t.after?.(sheet, state, api);
     helpLink?.(sheet);
@@ -94,7 +98,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
   // ---------------------------------------------------------------- About your business
   async function loadAbout() {
     const out = await bizPost('about/get');
-    state.about = out.about; state.sections = out.sections || []; state.site = out.site || state.site;
+    state.about = out.about; state.sections = out.sections || []; state.site = out.site || state.site; state.businessName = out.business || '';
   }
   function renderAbout(s) {
     const shown = s.draft || s.about?.sections || {};
@@ -102,6 +106,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
     const when = s.about?.editedAt || s.about?.writtenAt;
     return `
       <p class="lead">Jarvis uses this page in every answer: your services, prices, hours, team and how you like to sound. Check it and change anything that’s wrong.</p>
+      <label class="fld"><span>Business name here (used on quotes and emails)</span><input data-f="business" maxlength="80" value="${esc(s.businessName)}"></label>
       <div class="bizrow">
         <label class="fld grow"><span>Your website</span><input data-f="site" value="${esc(s.site)}" placeholder="For example: yourbusiness.com" autocomplete="url" spellcheck="false"></label>
         <label class="btn filebtn">Add documents<input type="file" data-f="docs" accept=".pdf,.txt,.md,.csv,application/pdf,text/plain" multiple hidden></label>
@@ -136,8 +141,9 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
     const sections = {};
     sheet.querySelectorAll('textarea[data-sec]').forEach((t) => { sections[t.dataset.sec] = t.value; });
     const site = sheet.querySelector('[data-f="site"]')?.value.trim() ?? state.site;
-    const out = await bizPost('about/save', { sections, site, sources: state.draft ? state.sources : null });
-    if (out.ok) { state.about = out.about; state.draft = null; state.site = site; state.msg = 'Saved. Jarvis uses this in every answer from now on.'; state.saved = true; }
+    const business = sheet.querySelector('[data-f="business"]')?.value;
+    const out = await bizPost('about/save', { business, sections, site, sources: state.draft ? state.sources : null });
+    if (out.ok) { state.about = out.about; state.draft = null; state.site = site; if (business !== undefined) state.businessName = business.trim() || state.businessName; state.msg = 'Saved. Jarvis uses this in every answer from now on.'; state.saved = true; }
     else { state.msg = 'That didn’t save on this computer. Try again.'; state.saved = false; }
     state.problems = [];
     render();
@@ -209,15 +215,15 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
       try { state.check = await runSetupCheck(); } catch { state.check = { summary: 'I couldn’t run the check. Is Jarvis still running?', rows: [] }; }
       render();
     } else {
-      const t = TABS.find((x) => x.id === tab);
+      const t = ALL_TABS.find((x) => x.id === tab);
       await t?.onAct?.(act, b, state, api, e);
     }
   });
 
   async function show(id) {
-    tab = TABS.some((t) => t.id === id) ? id : 'about';
+    tab = tabsNow().some((t) => t.id === id) ? id : tabsNow()[0].id;
     state.msg = ''; state.problems = []; state.setupMsg = '';
-    const t = TABS.find((x) => x.id === tab);
+    const t = tabsNow().find((x) => x.id === tab);
     try { await t.load?.(state, api); } catch { /* shown as empty */ }
     render();
   }
@@ -231,6 +237,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
   const api = {
     render, bizPost, esc, writeError, sheet: () => sheet, close: () => close(),
     setHelpLink(fn) { helpLink = fn; },
+    setContext(c) { context = c; },
     async open(id = 'about') {
       opener = document.activeElement;
       root.hidden = false;

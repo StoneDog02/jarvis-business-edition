@@ -16,6 +16,16 @@ Version 1.0.0
 
 ---
 
+## Workspaces
+
+The **Workspace** menu at the top keeps separate parts of your life apart: Personal, BODYiQ and Freelance
+(which has its own **Project** menu). Each has its own memory, conversations, instructions and, apart from
+Personal, business pages. Your keys, Google sign-in, voice, spending limit and reminders are shared, and so
+is the short **Profile**, which only changes when you type in it. Google is one account, so any workspace can
+read the same calendar and email.
+
+To change the list of workspaces, edit `server/workspace-seed.js`.
+
 ## The easy way: let Claude set it up for you
 
 1. Download `jarvis-business-edition-1.0.0.zip` from the **Releases** part of this page.

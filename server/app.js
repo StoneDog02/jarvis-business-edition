@@ -27,6 +27,8 @@ import { createAlerts, createSettingsStore, alertAnswer } from './alerts.js';
 import { createClock } from './test-clock.js';
 import { createSpendMeter, PAUSED_REPLY, CAP_LINE } from './spend.js';
 import { createBusinessStore } from './business/store.js';
+import { createProfileStore, PROFILE_FIELDS } from './profile.js';
+import { createWorkspaceStore, migrateToWorkspaces, DEFAULT_SCOPE } from './workspaces.js';
 import { createBusinessApi } from './business/api.js';
 import { createLeads } from './business/leads.js';
 import { createWebsiteCheck } from './business/website-check.js';
@@ -121,9 +123,9 @@ export function createApp({
   checkEarsKey = (key) => checkDeepgramKey(key, fetchImpl),
   fakeEars = false,
   fluxBase = FLUX_URL,
-  // Memory (Step 2): saved facts and past conversations. server/index.js passes the real store
-  // in data/; the default keeps everything in working memory, so tests never touch data/.
-  memory = createMemoryStore(),
+  // Where workspaces, memory, conversations and business pages are kept. server/index.js passes
+  // business-data/; null (the default) keeps everything in working memory.
+  dataRoot = null,
   // How long a "Forget this?" card waits for their yes or no (BUG-32). Any other message ends it sooner.
   forgetCardMs = FORGET_CARD_MS,
   // Reading Google Calendar and Gmail (Step 3a) through gws. Default: the gws set in settings
@@ -148,9 +150,6 @@ export function createApp({
   // Step 4b: the spending meter. server/index.js passes the one in data/spend/; the default keeps
   // its counts in working memory, so tests never touch data/.
   spend = createSpendMeter({ settings: alertSettings, now: clock.now, logs, safetyCap: MAX_CALLS_PER_REPLY }),
-  // Business Edition: the owner's details and the About your business page. server/index.js passes
-  // the one in business-data/; the default keeps everything in working memory.
-  business = createBusinessStore(),
   // Where pasted keys are written. null (the default, and every test that doesn't set it) means
   // keys can't be saved, so a test can never change a real .env by accident.
   envPath = null,
@@ -166,8 +165,6 @@ export function createApp({
   // Reading sites built with JavaScript through Chrome in the background (index.js turns it on
   // for real use); null, the default, keeps it off in tests and test mode.
   webRender = null,
-  // Where the business features keep their files (business-data/); null keeps them in working memory.
-  businessRoot = null,
   // Feature 9: () => the help link's web address ('' hides it). From business-edition.json.
   helpUrl = () => readHelpUrl(),
 } = {}) {
@@ -213,6 +210,9 @@ export function createApp({
     };
   }
   reload();
+  migrateToWorkspaces(dataRoot, logs);
+  const workspaces = createWorkspaceStore({ root: dataRoot, logs });
+  const profile = createProfileStore({ root: dataRoot, logs });
   const googleReader = google || createGoogle({ gwsPath: () => services.config.gwsPath, logs });
   const writer = googleWriter || (google
     ? { write: async () => { throw new GoogleError('google-missing', 'no writer in this setup'); } }
@@ -240,8 +240,10 @@ export function createApp({
   // brief is Claude's, in one reply with no tools; if Claude can't be reached, code says it instead.
   const alerts = createAlerts({
     root: alertsRoot, reminders, settings: alertSettings, google: googleReader, now: clock.now, logs, spend,
-    // Business Edition: the brief starts with customer enquiries waiting for a reply.
-    getLeads: async () => (services.brain.ready ? leads.refresh() : leads.view()),
+    // Business Edition: the brief starts with customer enquiries waiting for a reply, those of
+    // the workspace whose window asked (they are saved there and nowhere else).
+    getLeads: async (scopeId) => { const { leads } = contextFor(scopeId || workspaces.active()); return services.brain.ready ? leads.refresh() : leads.view(); },
+    labelOf: (id) => workspaces.label(id),
     speakBrief: async (request) => (await services.brain.reply({ messages: [{ role: 'user', content: request }], model: services.config.model })).text,
   });
   const nowNote = () => timeNote(new Date(clock.now()));
@@ -256,11 +258,13 @@ export function createApp({
    * `factIds` / `passageIds`: what is ticked on the card. Default: what the card pre-ticks (the
    * facts and the passages that mention the subject, never the "Also nearby?" ones).
    */
-  function forget(proposal, factIds = proposal.factIds, passageIds = null) {
+  function forget(meta, proposal, factIds = proposal.factIds, passageIds = null) {
+    const { memory } = contextFor(meta.scope);
+    const here = () => sessions.all().filter((c) => c.meta.scope === meta.scope);
     const ids = factIds.filter((id) => proposal.factIds.includes(id));
     const listed = [...proposal.passages, ...(proposal.nearby || [])];
     const passages = passageIds ? listed.filter((p) => passageIds.includes(p.id)) : proposal.passages;
-    const close = () => { for (const c of sessions.all()) if (c.meta.pendingForget?.id === proposal.id) c.meta.pendingForget = null; };
+    const close = () => { for (const c of here()) if (c.meta.pendingForget?.id === proposal.id) c.meta.pendingForget = null; };
     // They unticked everything: nothing is deleted, not even here, and they hear "OK, I'll keep it."
     if (!ids.length && !passages.length) { close(); return { facts: 0, passages: 0, kept: true }; }
     const out = memory.applyForget({ factIds: ids, passages, phrases: proposal.phrases, currentId: proposal.currentId });
@@ -270,7 +274,7 @@ export function createApp({
       if (!gone.has(conversationId)) gone.set(conversationId, new Set());
       gone.get(conversationId).add(turn);
     }
-    for (const c of sessions.all()) {
+    for (const c of here()) {
       const turns = c.meta.conversationId && gone.get(c.meta.conversationId);
       if (turns) c.redactSaved(turns, REDACTED);
     }
@@ -280,15 +284,19 @@ export function createApp({
   /** Is this window's "Forget this?" card still waiting for an answer? */
   const cardOpen = (meta) => !!meta.pendingForget && Date.now() - meta.pendingForget.at < forgetCardMs;
   /** The note about a damaged facts file goes to the log (without its content) and to the owner, once. */
-  let noticeSent = false;
-  function memoryNotice() {
+  const noticeSent = new Set();
+  function memoryNotice(memory) {
     const n = memory.notice;
-    if (!n || noticeSent) return null;
-    noticeSent = true;
+    if (!n || noticeSent.has(memory)) return null;
+    noticeSent.add(memory);
     logs.error('memory', `facts.json could not be read; ${n.error ? `it could not be moved aside (${n.error}), so memory will not be saved` : `moved aside as ${n.file}`}`);
     return { type: 'memory', kind: 'unreadable', file: n.file, blocked: !!n.blocked };
   }
-  const memoryApi = { memory, sessions, forget, logs, cardOpen, notice: () => memory.notice };
+  /** The Memory page's view of one workspace. A project also sees (read only) its workspace's facts. */
+  const memoryApiFor = (scope) => {
+    const { memory, parent } = contextFor(scope.id);
+    return { memory, scope, sessions, forget, logs, cardOpen, notice: () => memory.notice, inherited: () => parent?.memory.listFacts() ?? [] };
+  };
 
   // ---- Internet link check (AC-52): any answer from Anthropic's address means we're online.
   let link = { online: true, at: 0 };
@@ -329,7 +337,7 @@ export function createApp({
       spend: spend.view(),
       keyNames: { claude: 'ANTHROPIC_API_KEY', voice: 'ELEVENLABS_API_KEY' },
       // Business Edition: the setup screen asks for these first.
-      owner: business.owner(),
+      owner: (({ name, business }) => ({ name, business }))(profile.get()),
       canSaveKeys: !!envPath,
     };
   }
@@ -369,27 +377,64 @@ export function createApp({
     ears: (key) => checkEarsKey(key),
     google: googleStatus,
   });
-  // ---- Feature 5: the lead spotter. It reads with the read-only runner; a reply is only ever
-  // proposed, as the usual email approval card, and sent only after the owner's yes on it.
-  const leads = createLeads({ root: businessRoot, google: googleReader, brain: () => services.brain, business, now: clock.now, logs });
+  // ---- Workspaces: each has its own memory, business pages, leads, website report and quotes,
+  // all built on its own folder (server/workspaces.js). Made when first needed.
+  const contexts = new Map();
+  function contextFor(id) {
+    const scope = workspaces.resolve(id) || workspaces.resolve(DEFAULT_SCOPE);
+    let c = contexts.get(scope.id);
+    if (c) return c;
+    const root = scope.dir;
+    const parent = scope.parentId ? contextFor(scope.parentId) : null;
+    const memory = createMemoryStore({ root });
+    const business = createBusinessStore({ root, profile, scope, parent: parent?.business, logs, now: clock.now });
+    c = {
+      scope, parent, memory, business,
+      // The lead spotter reads with the read-only runner; a reply is only ever proposed, as the
+      // usual email approval card, and sent only after the owner's yes on it.
+      leads: createLeads({ root, google: googleReader, brain: () => services.brain, business, now: clock.now, logs }),
+      // The website check only looks (GET/HEAD, certificate, public registry). Not for Personal.
+      website: scope.kind === 'personal' ? null : createWebsiteCheck({ root, business, fetchImpl: webFetch, certInfo, expiry: domainExpiry, render: webRender, now: clock.now, logs }),
+      quotes: createQuotes({ root, business, brain: () => services.brain, now: clock.now, logs }),
+    };
+    contexts.set(scope.id, c);
+    return c;
+  }
+  /** What Claude gets after the fixed instructions: this workspace only, plus inherited facts. */
+  function factsFor(ws) {
+    const inherited = ws.parent?.memory.listFacts() ?? [];
+    const shared = inherited.length
+      ? `\n\nSaved memory for all of ${ws.parent.scope.label} (read only here; the memory tools can't change these):\n${inherited.map((f) => `- (${f.group}) ${f.text}`).join('\n')}`
+      : '';
+    return `${ws.business.contextForPrompt()}\n\n${ws.memory.factsForPrompt()}${shared}`;
+  }
+  /**
+   * The workspace a request came from. The page names it, so a second window that switches
+   * can't redirect this one's saves. Unnamed: the one last picked. Unknown: null.
+   */
+  const scopeOf = (body) => workspaces.resolve(body?.scope || workspaces.active());
+  /** A chat stays in the workspace it started in. Null if the request names a different one. */
+  function pin(sessionId, scope) {
+    const convo = sessions.get(sessionId);
+    convo.meta.scope ||= scope.id;
+    return convo.meta.scope === scope.id ? convo : null;
+  }
+
   const leadProblem = (err) => ({ ok: false, kind: err.kind === 'paused' ? 'paused' : err.kind === 'key' ? 'key' : String(err.kind || '').startsWith('google') ? err.kind : 'claude' });
-  // ---- Feature 6: the website check. Looks only (GET/HEAD, certificate, public registry).
-  const website = createWebsiteCheck({ root: businessRoot, business, fetchImpl: webFetch, certInfo, expiry: domainExpiry, render: webRender, now: clock.now, logs });
   const websiteHandlers = {
-    'website/get': async () => [200, { ok: true, report: website.last(), site: business.site() }],
-    'website/check': async (body) => {
-      if (typeof body.site === 'string' && body.site.trim()) business.setSite(body.site);
-      const out = await website.check({ auto: body.auto === true });
+    'website/get': async (_body, ws) => [200, { ok: true, report: ws.website.last(), site: ws.business.site() }],
+    'website/check': async (body, ws) => {
+      if (typeof body.site === 'string' && body.site.trim()) ws.business.setSite(body.site);
+      const out = await ws.website.check({ auto: body.auto === true });
       return [200, out];
     },
   };
   // ---- Feature 7: quotes. Saving to Google Drive is only ever an approval card.
-  const quotes = createQuotes({ root: businessRoot, business, brain: () => services.brain, now: clock.now, logs });
   const quoteHandlers = {
-    'quotes/list': async () => [200, { ok: true, items: quotes.list(), template: quotes.template() }],
-    'quotes/get': async (body) => { const q = quotes.get(body.id); return q ? [200, { ok: true, quote: q }] : [409, { ok: false, kind: 'gone' }]; },
-    'quotes/template': async (body) => { const out = quotes.setTemplate(body.template); return [out.ok ? 200 : 500, out]; },
-    'quotes/draft': async (body) => {
+    'quotes/list': async (_body, { quotes }) => [200, { ok: true, items: quotes.list(), template: quotes.template() }],
+    'quotes/get': async (body, { quotes }) => { const q = quotes.get(body.id); return q ? [200, { ok: true, quote: q }] : [409, { ok: false, kind: 'gone' }]; },
+    'quotes/template': async (body, { quotes }) => { const out = quotes.setTemplate(body.template); return [out.ok ? 200 : 500, out]; },
+    'quotes/draft': async (body, { quotes }) => {
       if (!services.brain.ready) return [409, { ok: false, kind: 'key' }];
       try {
         const out = await quotes.draft({ customer: body.customer, email: body.email, job: body.job });
@@ -399,42 +444,45 @@ export function createApp({
         return [502, { ok: false, kind: err.kind === 'paused' ? 'paused' : 'claude' }];
       }
     },
-    'quotes/save': async (body) => { const out = quotes.update(String(body.id || ''), body.quote || {}); return [out.ok ? 200 : 409, out]; },
-    'quotes/drive-text': async (body) => { const q = quotes.get(body.id); return q ? [200, { ok: true, text: quotes.text(q.id) }] : [409, { ok: false, kind: 'gone' }]; },
-    'quotes/remove': async (body) => { const out = quotes.remove(String(body.id || '')); return [out.ok ? 200 : 409, out]; },
-    'quotes/drive': async (body) => {
+    'quotes/save': async (body, { quotes }) => { const out = quotes.update(String(body.id || ''), body.quote || {}); return [out.ok ? 200 : 409, out]; },
+    'quotes/drive-text': async (body, { quotes }) => { const q = quotes.get(body.id); return q ? [200, { ok: true, text: quotes.text(q.id) }] : [409, { ok: false, kind: 'gone' }]; },
+    'quotes/remove': async (body, { quotes }) => { const out = quotes.remove(String(body.id || '')); return [out.ok ? 200 : 409, out]; },
+    'quotes/drive': async (body, { quotes, scope }) => {
       // Only a card: the Drive file is made by the approval executor after the owner's yes.
       const sessionId = String(body.sessionId || '');
       if (!sessionId) return [400, { ok: false, kind: 'bad' }];
       const out = quotes.driveDraft(String(body.id || ''));
       if (!out.ok) return [409, out];
-      const made = approvals.propose(sessionId, out.draft);
+      if (!pin(sessionId, scope)) return [409, { ok: false, kind: 'scope' }];
+      const made = approvals.propose(sessionId, { ...out.draft, scope: scope.id });
       if (made.busy) return [409, { ok: false, kind: 'busy' }];
       return [200, { ok: true, actions: made.views }];
     },
   };
-  // ---- Feature 8: Delete everything. Only the business data folder, only after the owner's
-  // "are you sure" (the exact words below come from that card). Keys, settings and the spend total stay.
+  // ---- Feature 8: Delete everything, in every workspace. Only the data folder, only after the
+  // owner's "are you sure" (the exact words below come from that card). Keys, settings, the spend
+  // total and the list of workspaces stay.
   const privacyHandlers = {
     'privacy/delete-all': async (body) => {
       if (body.confirm !== 'delete everything') return [400, { ok: false, kind: 'confirm' }];
-      if (!businessRoot) return [409, { ok: false, kind: 'no-folder' }];
-      memory.deleteAll();
-      const out = deleteData(businessRoot);
-      for (const s of [business, leads, website, quotes, reminders, alerts]) s.reset?.();
+      if (!dataRoot) return [409, { ok: false, kind: 'no-folder' }];
+      const out = deleteData(dataRoot);
+      contexts.clear();
+      for (const s of [profile, reminders, alerts]) s.reset();
+      workspaces.save();
       sessions.clear();
       logs.event?.({ type: 'privacy', state: 'deleted-everything', files: out.deleted, failed: out.failed });
       return [out.failed ? 500 : 200, { ok: !out.failed, kind: out.failed ? 'partly' : undefined }];
     },
   };
   const leadHandlers = {
-    'leads/list': async () => [200, { ok: true, ...leads.view() }],
-    'leads/refresh': async (body) => {
+    'leads/list': async (_body, { leads }) => [200, { ok: true, ...leads.view() }],
+    'leads/refresh': async (body, { leads }) => {
       if (!services.brain.ready) return [409, { ok: false, kind: 'key', ...leads.view() }];
       const out = await leads.refresh({ force: body.force === true });
       return [200, out];
     },
-    'leads/draft': async (body) => {
+    'leads/draft': async (body, { leads }) => {
       try {
         const out = await leads.draft(String(body.id || ''));
         return [out.ok ? 200 : 409, out];
@@ -443,16 +491,18 @@ export function createApp({
         return [502, leadProblem(err)];
       }
     },
-    'leads/save': async (body) => { const out = leads.saveDraft(String(body.id || ''), body.text); return [out.ok ? 200 : 409, out]; },
-    'leads/dismiss': async (body) => { const out = leads.dismiss(String(body.id || '')); return [out.ok ? 200 : 409, out]; },
-    'leads/send': async (body) => {
+    'leads/save': async (body, { leads }) => { const out = leads.saveDraft(String(body.id || ''), body.text); return [out.ok ? 200 : 409, out]; },
+    'leads/dismiss': async (body, { leads }) => { const out = leads.dismiss(String(body.id || '')); return [out.ok ? 200 : 409, out]; },
+    'leads/send': async (body, { leads, scope }) => {
       // Puts the approval card up in this window, exactly like "reply to ..." by voice. Nothing is sent here.
       const target = leads.replyTarget(String(body.id || ''));
       if (!target) return [409, { ok: false, kind: 'gone' }];
       if (!target.address) return [409, { ok: false, kind: 'no-address' }];
       const sessionId = String(body.sessionId || '');
       if (!sessionId) return [400, { ok: false, kind: 'bad' }];
-      const meta = sessions.get(sessionId).meta;
+      const convo = pin(sessionId, scope);
+      if (!convo) return [409, { ok: false, kind: 'scope' }];
+      const meta = convo.meta;
       if (target.viaForm) notePeople(meta, [{ address: target.address, name: target.name }]);
       const input = target.viaForm
         ? { reply_to_email_id: null, to: [target.address], subject: /^re:/i.test(target.subject) ? target.subject : `Re: ${target.subject}`, text: String(body.text || '') }
@@ -460,7 +510,7 @@ export function createApp({
       try {
         const out = await proposeEmailTool.run(input, {
           google: googleReader, session: meta, now: clock.now,
-          propose: (draft) => approvals.propose(sessionId, draft),
+          propose: (draft) => approvals.propose(sessionId, { ...draft, scope: scope.id }),
         });
         const views = (out.events || []).filter((e) => e.type === 'action').map((e) => e.action);
         if (!views.length) return [409, { ok: false, kind: 'card', problem: String(out.result || '').slice(0, 300) }];
@@ -471,7 +521,7 @@ export function createApp({
     },
   };
   const businessApi = createBusinessApi({
-    business, envPath, logs, reload: () => reload(), brain: () => services.brain, webFetch, webRender, helpUrl,
+    profile, envPath, logs, reload: () => reload(), brain: () => services.brain, webFetch, webRender, helpUrl,
     config: () => services.config,
     checks: () => (setupChecks === 'real' ? realChecks() : (setupChecks && typeof setupChecks === 'object' ? setupChecks : FAKE_CHECKS)),
     features: { ...leadHandlers, ...websiteHandlers, ...quoteHandlers, ...privacyHandlers, ...businessFeatures },
@@ -522,8 +572,13 @@ export function createApp({
       return;
     }
 
-    const convo = sessions.get(body.sessionId);
+    const scope = scopeOf(body);
+    if (!scope) { send(res, 400, { error: 'scope' }); return; }
+    const convo = pin(body.sessionId, scope);
+    if (!convo) { send(res, 409, { error: 'scope' }); return; }
     const meta = convo.meta;
+    const ws = contextFor(scope.id);
+    const { memory } = ws;
     // A plain yes or no as their very next message after "Forget this?": answered here, with no
     // Claude call (AC-20). Anything else, or a late answer, ends the card: a later "yes" to some
     // other question must never delete memory (BUG-32).
@@ -577,7 +632,7 @@ export function createApp({
     emit({ type: 'start', replyId });
     if (card) emit({ type: 'memory', kind: 'expired', proposalId: card.id });   // the page closes the card
     for (const ev of before) emit(ev);
-    const notice = memoryNotice();
+    const notice = memoryNotice(memory);
     if (notice) emit(notice);
 
     let written = '';
@@ -597,14 +652,15 @@ export function createApp({
         // never the writer, and never a way to approve.
         const out = await tool.run(input, {
           store: memory, session: meta, newId: () => `p${++proposalNo}`, google: googleReader,
-          reminders, now: clock.now,
+          reminders, now: clock.now, scope: scope.id, labelOf: (id) => workspaces.label(id),
           propose: (draft) => {
-            const made = approvals.propose(body.sessionId, draft);
+            const made = approvals.propose(body.sessionId, { ...draft, scope: scope.id });
             if (made.action) madeHere.push(made.action.id);
             return made;
           },
-          activity: { list: (o) => activity.list(o) },
-          business: { leads, website },
+          // Only what was done in this workspace (older entries count as Personal).
+          activity: { list: (o) => activity.list(o).filter((e) => (e.scope || DEFAULT_SCOPE) === scope.id) },
+          business: { leads: ws.leads, website: ws.website },
         });
         if (abort.signal.aborted) { dropUnseen(); return { result: 'Stopped: The owner interrupted.', isError: true }; }
         for (const ev of out.events || []) emit(ev);
@@ -615,7 +671,7 @@ export function createApp({
         messages,
         signal: abort.signal,
         onText: (delta) => { written += delta; emit({ type: 'text', text: delta }); },
-        facts: `${business.contextForPrompt()}\n\n${memory.factsForPrompt()}`,        // changes apply from the very next reply (AC-19)
+        facts: factsFor(ws),        // changes apply from the very next reply (AC-19)
         runTool,
       });
       let said = result.text;
@@ -714,7 +770,7 @@ export function createApp({
   async function answerAlert(res, convo, text, key, said) {
     await answerLocally(res, convo, text, async (emit) => {
       if (said === 'play' || said === 'show') {
-        const out = await alerts.openBrief(said);
+        const out = await alerts.openBrief(said, convo.meta.scope);
         if (!out.ok) return 'That brief has already gone.';
         emit({ type: 'alert', kind: 'brief', view: out.view });
         return said === 'play' ? out.say : 'Here it is.';
@@ -732,6 +788,7 @@ export function createApp({
    */
   async function answerLocally(res, convo, text, work) {
     const meta = convo.meta;
+    const { memory } = contextFor(meta.scope);
     if (!meta.conversationId) meta.conversationId = memory.newConversationId();
     const saved = keep(() => memory.addTurn(meta.conversationId, { role: 'user', text }));
     const replyId = convo.begin(text, nowNote(), saved);
@@ -765,7 +822,7 @@ export function createApp({
       if (answer === 'yes') {
         const t = ticks && ticks.proposalId === proposal.id ? ticks : null;
         const strs = (a, n) => (Array.isArray(a) ? a.map((x) => String(x).slice(0, n)) : null);
-        const out = forget(proposal, strs(t?.factIds, 20) || proposal.factIds, strs(t?.passageIds, 80));
+        const out = forget(meta, proposal, strs(t?.factIds, 20) || proposal.factIds, strs(t?.passageIds, 80));
         reply = out.kept ? 'OK, I’ll keep it.' : 'Done, I’ve forgotten it. I won’t bring it up again.';
         event = { type: 'memory', kind: out.kept ? 'kept' : 'forgotten', proposalId: proposal.id };
       } else {
@@ -778,6 +835,7 @@ export function createApp({
       reply = 'I couldn’t change my memory just now. Your Mac may be low on space.';
       event = { type: 'memory', kind: 'failed' };
     }
+    const { memory } = contextFor(meta.scope);
     if (!meta.conversationId) meta.conversationId = memory.newConversationId();
     const saved = keep(() => memory.addTurn(meta.conversationId, { role: 'user', text }));
     const replyId = convo.begin(text, nowNote(), saved);
@@ -844,6 +902,8 @@ export function createApp({
           case '/api/spoken': {
             const convo = sessions.get(body.sessionId);
             const replyId = Number(body.replyId);
+            // Saved where the chat started, whatever the request says.
+            const { memory } = contextFor(convo.meta.scope);
             if (body.discard) {
               convo.abandon(replyId);
               keep(() => memory.dropLastUserTurn(convo.meta.conversationId));
@@ -906,14 +966,14 @@ export function createApp({
           }
           case '/api/activity/list': {
             // The Activity page (AC-35): read only.
-            const rows = activity.list().slice(0, 1000).map((e) => ({ id: e.id, kind: e.kind, at: e.proposedAt, ...activityRow(e), card: e.card }));
+            const rows = activity.list().slice(0, 1000).map((e) => ({ id: e.id, kind: e.kind, at: e.proposedAt, ...activityRow(e), card: e.card, context: workspaces.label(e.scope || DEFAULT_SCOPE) }));
             send(res, 200, { rows });
             return;
           }
           // ---- Step 4a: alerts, reminders and settings (all on this computer)
           case '/api/alerts/poll': {
             // The spend chip is kept up to date by the same regular ask.
-            send(res, 200, { ...await alerts.poll(), spend: spend.view() });
+            send(res, 200, { ...await alerts.poll(scopeOf(body)?.id), spend: spend.view() });
             return;
           }
           case '/api/alerts/act': {
@@ -926,7 +986,7 @@ export function createApp({
           case '/api/alerts/brief': {
             const act = ['play', 'show'].includes(body.action) ? body.action : null;
             if (!act) { send(res, 400, { kind: 'bad' }); return; }
-            const out = await alerts.openBrief(act);
+            const out = await alerts.openBrief(act, scopeOf(body)?.id);
             send(res, out.ok ? 200 : 409, out);
             return;
           }
@@ -1019,15 +1079,51 @@ export function createApp({
             send(res, 200, { ok: true });
             return;
           }
-          default:
+          case '/api/workspaces/get': {
+            send(res, 200, { workspaces: workspaces.list(), active: workspaces.active() });
+            return;
+          }
+          case '/api/workspaces/select': {
+            // The window reloads after this, so an unapproved card there is cancelled first.
+            const scope = workspaces.resolve(body.scope);
+            if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
+            const card = approvals.waitingFor(body.sessionId);
+            if (card) await approvals.decide(String(body.sessionId), card.id, 'cancel', { by: 'system', reason: 'switched' });
+            const ok = workspaces.setActive(scope.id);
+            send(res, ok ? 200 : 500, { ok, active: workspaces.active() });
+            return;
+          }
+          case '/api/context/get':
+          case '/api/context/save': {
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
+            const { business, parent } = contextFor(scope.id);
+            if (url.pathname.endsWith('/save') && !business.setInstructions(body.instructions)) { send(res, 500, { ok: false, kind: 'save' }); return; }
+            send(res, 200, { ok: true, label: scope.label, instructions: business.instructions(), inherited: parent?.business.instructions() ?? '', parent: parent?.scope.label ?? '' });
+            return;
+          }
+          case '/api/profile/get': {
+            send(res, 200, { ok: true, profile: profile.get(), fields: PROFILE_FIELDS });
+            return;
+          }
+          case '/api/profile/save': {
+            const out = profile.set(body.changes && typeof body.changes === 'object' ? body.changes : {});
+            send(res, out.ok ? 200 : 500, out);
+            return;
+          }
+          default: {
+            const isMemory = url.pathname.startsWith('/api/memory/');
+            if (!isMemory && !url.pathname.startsWith('/api/business/')) break;
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
             // The Memory page (AC-19, AC-21): /api/memory/...
-            if (url.pathname.startsWith('/api/memory/')) { handleMemoryApi(url.pathname, body, res, memoryApi, send); return; }
-            if (url.pathname.startsWith('/api/business/')) {
-              const [code, out] = await businessApi(url.pathname.slice('/api/business/'.length), body);
+            if (isMemory) { handleMemoryApi(url.pathname, body, res, memoryApiFor(scope), send); return; }
+            {
+              const [code, out] = await businessApi(url.pathname.slice('/api/business/'.length), body, contextFor(scope.id));
               send(res, code, out);
               return;
             }
-            break;
+          }
         }
       }
       send(res, 404, { error: 'not found' });
@@ -1043,9 +1139,10 @@ export function createApp({
   function reminderLists() {
     const t = clock.now();
     const all = reminders.all();
+    const view = (r) => ({ ...reminderView(r, t), context: workspaces.label(r.scope) });
     const coming = all.filter((r) => ['pending', 'snoozed', 'showing'].includes(r.state)).sort((a, b) => a.dueAt - b.dueAt);
     const earlier = all.filter((r) => ['dismissed', 'missed'].includes(r.state)).sort((a, b) => b.dueAt - a.dueAt).slice(0, 30);
-    return { coming: coming.map((r) => reminderView(r, t)), earlier: earlier.map((r) => reminderView(r, t)) };
+    return { coming: coming.map(view), earlier: earlier.map(view) };
   }
 
   // WebSocket upgrades: only /api/listen (natural listening), from Jarvis's own page.
@@ -1053,5 +1150,6 @@ export function createApp({
   // server/index.js reads the calendar every few minutes while Jarvis runs (meeting heads-ups).
   handle.alerts = alerts;
   handle.spend = spend;
+  handle.workspaces = workspaces;
   return handle;
 }

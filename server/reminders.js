@@ -219,9 +219,10 @@ export function createReminderStore({ root = null, now = Date.now, logs = null }
     all: () => load().filter((r) => r.state !== 'deleted'),
     open: () => load().filter(isOpen).sort((a, b) => a.dueAt - b.dueAt),
     get: find,
-    add(text, dueAt) {
+    /** `scope`: the workspace or project it was set in. Reminders are shared; this only labels them. */
+    add(text, dueAt, scope = null) {
       load();
-      const r = { id: `r${nextNo++}`, text: cleanText(text), dueAt, createdAt: now(), state: 'pending' };
+      const r = { id: `r${nextNo++}`, text: cleanText(text), dueAt, createdAt: now(), state: 'pending', ...(scope ? { scope } : {}) };
       list.push(r);
       save();
       return r;
@@ -263,6 +264,7 @@ export function reminderView(r, now = Date.now()) {
   return {
     id: r.id, text: shownText(r.text), when: whenLabel(r.dueAt, now), at: r.dueAt, state: r.state,
     day: ymd(new Date(r.dueAt)), time: hhmm(r.dueAt),
+    ...(r.scope ? { scope: r.scope } : {}),
     ...(r.state === 'snoozed' ? { snoozeUntil: r.snoozeUntil } : {}),
   };
 }

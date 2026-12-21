@@ -115,7 +115,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     const grow = el('div', 'grow');
     grow.appendChild(el('div', 'atitle', r.title));
     const how = el('div', 'meta');
-    how.append(r.how, ' · ');
+    how.append(r.context ? `${r.context} · ` : '', r.how, ' · ');
     const isOpen = open.has(r.id);
     const toggle = button(isOpen ? 'Hide details' : 'Show details', 'linkbtn', () => { if (open.has(r.id)) open.delete(r.id); else open.add(r.id); render(); });
     toggle.setAttribute('aria-expanded', String(isOpen));

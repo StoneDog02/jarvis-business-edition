@@ -173,7 +173,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     });
     const a = {
       id, sessionId, kind: draft.kind, proposedAt: now(), expiresAt: 0, state: 'waiting', mode: 'send',
-      card: deepFreeze({ ...draft.card, lines }), plan: deepFreeze(draft.plan), facts: deepFreeze(draft.facts),
+      scope: draft.scope ?? null, card: deepFreeze({ ...draft.card, lines }), plan: deepFreeze(draft.plan), facts: deepFreeze(draft.facts),
       approvals: [], fresh: true, asked: false, updated: !!old, ready: false,
     };
     actions.set(id, a);
@@ -402,7 +402,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
 export function snapshot(a) {
   return {
     id: a.id, kind: a.kind, proposedAt: a.proposedAt, state: a.state, mode: a.mode,
-    facts: a.facts, card: { title: KINDS[a.kind].title, lines: a.card.lines, text: a.card.text ?? null },
+    facts: a.facts, scope: a.scope ?? null, card: { title: KINDS[a.kind].title, lines: a.card.lines, text: a.card.text ?? null },
     approvals: a.approvals, cancel: a.cancel || null, failure: a.failure || null,
     result: a.result ? { at: a.result.at, afterAll: !!a.result.afterAll } : null,
     replacedAt: a.replacedAt || null,

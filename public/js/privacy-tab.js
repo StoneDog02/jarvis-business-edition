@@ -2,9 +2,9 @@
 // goes, in plain words, and "Delete everything" behind a clear "are you sure" card.
 
 export const DELETES = [
-  'What Jarvis remembers and your past conversations',
+  'Every workspace and project: what Jarvis remembers, past conversations and instructions',
   'Reminders and the Activity record',
-  'Your About your business page, and your name and business name',
+  'About your business pages, your profile, and your name and business name',
   'Enquiries found and their draft replies',
   'Quotes and website reports',
   'Jarvis’s own logs',

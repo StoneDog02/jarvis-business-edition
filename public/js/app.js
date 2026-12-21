@@ -28,6 +28,9 @@ import { createPrivacyTab } from './privacy-tab.js';
 import { currentSessionId } from './api.js';
 import { needsSetup } from './setup-steps.js';
 import { createKeyHandler } from './keys.js';
+import { setupWorkspacePicker } from './workspace-picker.js';
+import { createInstructionsTab, createProfileTab } from './context-tabs.js';
+import { getScope } from './scope.js';
 
 const $ = (id) => document.getElementById(id);
 const settings = createSettings(window.localStorage);
@@ -120,6 +123,8 @@ const remindersPage = createRemindersPage({ root: $('reminders'), api: reminders
 const businessPage = createBusinessPage({
   root: $('business'),
   tabs: [
+    createInstructionsTab({ scope: getScope }),
+    createProfileTab(),
     // "Send…" on a lead closes the page and shows the usual email approval card under Jarvis.
     createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
     createWebsiteTab(),
@@ -143,12 +148,12 @@ $('businessBtn').addEventListener('click', () => businessPage.open());
 
 // Feature 6: the website check runs by itself when Jarvis opens (the server keeps it to about once
 // a day). Only problems are mentioned, as one line in the transcript.
-setTimeout(async () => {
+async function autoWebsiteCheck() {
   try {
     const out = await bizPost('website/check', { auto: true });
     if (out.ok && !out.reused && (out.bad || out.warn)) ui.note(`Website check: ${out.summary} See Business, then Website, for what to do.`);
   } catch { /* the Website tab can still run it */ }
-}, 4000);
+}
 $('remindersBtn').addEventListener('click', () => remindersPage.open());
 const alertCards = createAlertCards({
   notices: $('notices'), api: alertsApi, controller: () => controller, settings, ui, stage,
@@ -314,6 +319,17 @@ function setupModelMenu(envModel) {
 }
 
 async function start() {
+  // First, so everything asked from here on names the right workspace.
+  const workspace = await setupWorkspacePicker({
+    workspaceSel: $('workspaceSel'), projectSel: $('projectSel'), projectPick: $('projectPick'),
+    onProblem: () => ui.toast('Jarvis couldn’t switch just now. Try again.'),
+  });
+  if (workspace) {
+    $('tWorkspace').textContent = workspace.label;
+    businessPage.setContext(workspace);
+    if (workspace.kind === 'personal') { $('businessBtn').textContent = 'Workspace'; $('businessBtn').title = 'Instructions, profile, leads, setup and privacy'; }
+    else setTimeout(autoWebsiteCheck, 4000);
+  }
   let status;
   try {
     status = await getStatus(false);
@@ -332,7 +348,7 @@ async function start() {
 }
 
 // ---------------------------------------------------------------- controls
-connectControlsBar({ bar: $('bar'), menu: $('modelSel') });
+connectControlsBar({ bar: $('bar'), menus: [$('modelSel'), $('workspaceSel'), $('projectSel')] });
 
 // The numbers on the card: only the owner's own typing, kept in this browser's storage on the Mac.
 const statsEditor = createStatsEditor({ settings, onChange: (shown) => panels.setStats(shown) });

@@ -17,14 +17,16 @@ const text = (v, max = 400) => String(v ?? '').slice(0, max);
  * @param send (res, code, obj)
  */
 export function handleMemoryApi(pathname, body, res, ctx, send) {
-  const { memory, sessions } = ctx;
+  const { memory, sessions, scope } = ctx;
+  // Only windows in the same workspace are touched.
+  const here = () => sessions.all().filter((c) => c.meta.scope === scope.id);
   const action = pathname.slice('/api/memory/'.length);
   try {
     switch (action) {
       case 'list':
         // `notice`: a damaged facts file was put aside (BUG-39); the page says so.
         const notice = ctx.notice?.();
-        send(res, 200, { facts: memory.listFacts(), conversations: memory.listConversations(), ...(notice ? { notice } : {}) });
+        send(res, 200, { facts: memory.listFacts(), conversations: memory.listConversations(), label: scope.label, inherited: ctx.inherited(), ...(notice ? { notice } : {}) });
         return;
       case 'search':
         send(res, 200, memory.search(text(body.q, 200)));
@@ -58,14 +60,14 @@ export function handleMemoryApi(pathname, body, res, ctx, send) {
         const id = text(body.id, 64);
         const out = memory.deleteConversation(id, { withFacts: body.withFacts === true });
         // If it is a conversation still open in a window, Jarvis stops using it now (AC-21).
-        for (const c of sessions.all()) if (c.meta.conversationId === id) { c.clear(); c.meta.conversationId = null; }
+        for (const c of here()) if (c.meta.conversationId === id) { c.clear(); c.meta.conversationId = null; }
         send(res, 200, out);
         return;
       }
       case 'delete-all': {
         if (body.confirm !== 'delete') { send(res, 400, { kind: 'confirm' }); return; }
         const out = memory.deleteAll();
-        for (const c of sessions.all()) { c.clear(); c.meta.conversationId = null; c.meta.pendingForget = null; c.meta.lastChangeId = null; }
+        for (const c of here()) { c.clear(); c.meta.conversationId = null; c.meta.pendingForget = null; c.meta.lastChangeId = null; }
         send(res, 200, out);
         return;
       }
@@ -79,7 +81,7 @@ export function handleMemoryApi(pathname, body, res, ctx, send) {
         if (body.decision === 'forget') {
           const ids = Array.isArray(body.factIds) ? body.factIds.map((x) => text(x, 20)) : proposal.factIds;
           const passages = Array.isArray(body.passageIds) ? body.passageIds.map((x) => text(x, 80)) : null;
-          send(res, 200, { ok: true, ...ctx.forget(proposal, ids, passages) });
+          send(res, 200, { ok: true, ...ctx.forget(convo.meta, proposal, ids, passages) });
         } else {
           convo.meta.pendingForget = null;
           send(res, 200, { ok: true });

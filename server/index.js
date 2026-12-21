@@ -7,7 +7,6 @@ import { renderWithChrome } from './business/web.js';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { PROJECT_DIR, DATA_DIR } from './config.js';
-import { createMemoryStore } from './memory.js';
 import { createApp, readSettings } from './app.js';
 import fs from 'node:fs';
 import { createFakeBrain } from './fake-brain.js';
@@ -20,7 +19,6 @@ import { createSettingsStore, CALENDAR_EVERY_MS } from './alerts.js';
 import { createClock } from './test-clock.js';
 import { createSpendMeter } from './spend.js';
 import { MAX_CALLS_PER_REPLY } from './brain.js';
-import { createBusinessStore } from './business/store.js';
 
 // Test mode (JARVIS_FAKE_BRAIN=1) never reads or writes the real .env: it has its own settings
 // file in business-data/test-mode/, so trying the setup screen can't change real keys.
@@ -55,7 +53,6 @@ if (fake) console.log('(Test mode: using the stand-in brain, not Claude.)');
 // Memory (Step 2) lives in data/, on this Mac only. Test mode keeps its own, so stand-in
 // chats never mix with real memory.
 const dataRoot = path.join(DATA_DIR, ...(fake ? ['test-mode'] : []));
-const memory = createMemoryStore({ root: dataRoot });
 // The Activity record (AC-35): what Jarvis proposed and did, on this Mac only.
 const activity = createActivity({ root: dataRoot });
 // Test mode reads made-up calendar and email from a stand-in gws (server/fake-gws.js), never the
@@ -76,21 +73,36 @@ const fakeGwsPath = () => process.env.GWS_PATH || path.join(PROJECT_DIR, 'server
 // business-data/ gets its own .gitignore ("*") before anything is saved in it.
 ensurePrivateDir(DATA_DIR);
 if (fakeMode) fs.mkdirSync(path.dirname(envFile), { recursive: true, mode: 0o700 });
-const business = createBusinessStore({ root: dataRoot, logs, now: clock.now });
-const app = createApp({
-  port, memory, logs, activity, clock, reminders, alertSettings, alertsRoot: dataRoot, spend, business,
-  // Keys pasted on the setup screen go into this project's .env (a copy of the old one is kept as .env.backup).
-  envPath: envFile, businessRoot: dataRoot,
-  loadSettings: () => readSettings(envFile),
-  setupChecks: fake ? 'fake' : 'real',
-  // Test mode: a stand-in website, certificate and domain registry, so nothing leaves this computer.
-  // Real use: sites built with JavaScript are read through Chrome in the background.
-  ...(fake ? { webFetch: fakeWebFetch, certInfo: fakeCertInfo } : { webRender: (url) => renderWithChrome(url) }),
-  ...(fake ? {
-    makeBrain: () => createFakeBrain(), openUpstream: openFakeDeepgram, fakeEars: true,
-    google: createGoogle({ gwsPath: fakeGwsPath, logs }), googleWriter: createGoogleWriter({ gwsPath: () => path.join(PROJECT_DIR, 'server', 'fake-gws.js'), logs }),
-  } : {}),
-});
+// Checked before anything is set up: an older Jarvis still running must not have its data moved.
+if (await alreadyRunning()) {
+  console.log('Jarvis is already running. Opening it in your browser.');
+  console.log('You can close this extra window.');
+  openInBrowser();
+  process.exit(0);
+}
+let app;
+try {
+  app = createApp({
+    port, dataRoot, logs, activity, clock, reminders, alertSettings, alertsRoot: dataRoot, spend,
+    // Keys pasted on the setup screen go into this project's .env (a copy of the old one is kept as .env.backup).
+    envPath: envFile,
+    loadSettings: () => readSettings(envFile),
+    setupChecks: fake ? 'fake' : 'real',
+    // Test mode: a stand-in website, certificate and domain registry, so nothing leaves this computer.
+    // Real use: sites built with JavaScript are read through Chrome in the background.
+    ...(fake ? { webFetch: fakeWebFetch, certInfo: fakeCertInfo } : { webRender: (url) => renderWithChrome(url) }),
+    ...(fake ? {
+      makeBrain: () => createFakeBrain(), openUpstream: openFakeDeepgram, fakeEars: true,
+      google: createGoogle({ gwsPath: fakeGwsPath, logs }), googleWriter: createGoogleWriter({ gwsPath: () => path.join(PROJECT_DIR, 'server', 'fake-gws.js'), logs }),
+    } : {}),
+  });
+} catch (err) {
+  // Most likely moving older data into Personal failed. Nothing was deleted.
+  console.log('');
+  console.log('Jarvis couldn’t start: it couldn’t set up your workspaces.');
+  console.log(err.message);
+  process.exit(1);
+}
 const server = http.createServer(app);
 // Meeting heads-ups (AC-41): the main calendar is read every few minutes while Jarvis runs (read only).
 setInterval(() => { app.alerts.refreshCalendar().catch(() => {}); }, CALENDAR_EVERY_MS).unref();

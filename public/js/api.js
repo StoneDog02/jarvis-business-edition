@@ -1,5 +1,7 @@
 // Talks to Jarvis's local server. The server holds the keys; this page never sees them.
 
+import { getScope } from './scope.js';
+
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 // A new id each time the window opens: a fresh conversation. It is saved on the Mac as one past
@@ -45,7 +47,8 @@ let spendListener = null;
 export function onSpendEvent(fn) { spendListener = fn; }
 
 function post(path, body, signal) {
-  return fetch(path, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body), signal });
+  const scope = getScope();
+  return fetch(path, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(scope ? { scope, ...body } : body), signal });
 }
 
 export async function getStatus(recheck = false) {

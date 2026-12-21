@@ -34,17 +34,19 @@ export function createBarState({ clock, show }) {
 
 /**
  * The real bar. `body.awake` is on while it shows; the card's Edit button follows the same class.
- * @param menu  the model menu (a native <select>, whose open list the page can't see directly)
+ * @param menus  the bar's menus (native <select>s, whose open lists the page can't see directly)
  */
-export function connectControlsBar({ bar, menu, body = document.body }) {
+export function connectControlsBar({ bar, menus, body = document.body }) {
   const clock = { now: () => performance.now(), setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t) };
   const state = createBarState({ clock, show: (on) => body.classList.toggle('awake', on) });
 
   let menuOpenedAt = 0;
   const closeMenu = () => state.set('menu', false);
-  menu.addEventListener('pointerdown', () => { menuOpenedAt = clock.now(); state.set('menu', true); });
-  menu.addEventListener('change', closeMenu);
-  menu.addEventListener('blur', closeMenu);
+  for (const menu of menus) {
+    menu.addEventListener('pointerdown', () => { menuOpenedAt = clock.now(); state.set('menu', true); });
+    menu.addEventListener('change', closeMenu);
+    menu.addEventListener('blur', closeMenu);
+  }
 
   document.addEventListener('pointermove', () => {
     // While the list is open it takes all mouse movement, so movement on the page means it has closed.

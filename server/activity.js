@@ -121,6 +121,7 @@ export function activityRow(e) {
       const c = e.cancel || {};
       if (c.reason === 'timeout') how = `No answer for 5 minutes · ${nothing}`;
       else if (c.reason === 'moved-on') how = `No clear yes at ${hhmm(c.at)} · ${nothing}`;
+      else if (c.reason === 'switched') how = `Cancelled: you switched workspace at ${hhmm(c.at)} · ${nothing}`;
       else if (c.reason === 'interrupted') how = `Cancelled: interrupted at ${hhmm(c.at)}, before the card was shown · ${nothing}`;
       else if (c.by === 'said') how = `You said “${c.words}” at ${hhmm(c.at)} · ${nothing}`;
       else how = `You clicked Cancel at ${hhmm(c.at)} · ${nothing}`;

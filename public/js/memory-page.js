@@ -113,10 +113,20 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     if (asked !== requestNo) return;          // a newer search has started: only the latest shows
     if (out.error) { content.textContent = ''; content.appendChild(el('p', 'err', 'I couldn’t open my memory just now. Try again in a moment.')); return; }
     data = { facts: out.facts || [], conversations: out.conversations || [] };
+    if (out.label) {
+      title.textContent = `Memory · ${out.label}`;
+      dz.firstChild.textContent = `Delete all memory in ${out.label}`;
+    }
+    const shared = out.inherited || [];
+    sharedBox.hidden = !shared.length;
+    sharedBox.textContent = shared.length ? `Also used here, from the whole workspace (change these there): ${shared.map((f) => f.text).join(' ')}` : '';
     showNotice(out.notice);
     render();
   }
   /** A damaged facts file was put aside (BUG-39): say so plainly at the top of the page. */
+  const sharedBox = el('p', 'small dim');
+  sharedBox.hidden = true;
+  lead.after(sharedBox);
   const noticeBox = el('div', 'mnotice');
   noticeBox.setAttribute('role', 'status');
   noticeBox.hidden = true;
@@ -125,7 +135,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     noticeBox.hidden = !(n && n.kind === 'unreadable');
     if (!noticeBox.hidden) noticeBox.textContent = n.blocked
       ? BLOCKED_MEMORY_TEXT
-      : `I couldn’t read my memory file, so I’ve started a fresh one. Nothing was deleted: the old file is in the jarvis folder, under data → memory → ${n.file}.`;
+      : `I couldn’t read my memory file, so I’ve started a fresh one. Nothing was deleted: the old file is in the jarvis folder, under business-data → workspaces → this workspace → memory → ${n.file}.`;
   }
   /**
    * Keyboard focus after a change (BUG-42): on that fact's Edit button if it is still listed,
@@ -338,7 +348,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
 
   /** Delete all memory (memory.html 9): the red button waits until "delete" is typed. */
   function confirmDeleteAll() {
-    const body = el('div', 'dim', `This removes ${data.facts.length} memory item${data.facts.length === 1 ? '' : 's'} and ${data.conversations.length} past conversation${data.conversations.length === 1 ? '' : 's'} from this Mac. Reminders, settings and the Activity page stay. This can’t be undone.`);
+    const body = el('div', 'dim', `This removes ${data.facts.length} memory item${data.facts.length === 1 ? '' : 's'} and ${data.conversations.length} past conversation${data.conversations.length === 1 ? '' : 's'} from this Mac. Other workspaces, reminders, settings and the Activity page stay. This can’t be undone.`);
     const label = el('div', 'small');
     label.append('Type ', el('b', '', 'delete'), ' to confirm');
     const input = el('input', 'mfield');

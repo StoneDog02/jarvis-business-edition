@@ -25,6 +25,7 @@ export function createWebsiteTab() {
   const st = { report: null, busy: false, msg: '', site: '' };
   return {
     id: 'website',
+    businessOnly: true,
     label: 'Website',
     async load(_s, api) {
       const out = await api.bizPost('website/get');

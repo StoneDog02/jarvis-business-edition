@@ -35,6 +35,7 @@ const hhmm = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit',
 export function createRemindersPage({ root, api, onClose = () => {} }) {
   let lists = { coming: [], earlier: [] };
   let editing = null;          // id being edited
+  let only = '';               // show one workspace's reminders ('' = all)
   let opener = null;
   let undoTimer = null;
 
@@ -48,7 +49,10 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
   content.setAttribute('aria-live', 'polite');
   const toasts = el('div', 'mtoasts');
   const foot = el('p', 'foot', 'Kept only on this Mac. When one is due, Jarvis shows it with a soft chime and says it (silently in quiet hours).');
-  sheet.append(head, content, foot, toasts);
+  const filter = el('select', 'rfilter');
+  filter.setAttribute('aria-label', 'Show reminders from');
+  filter.addEventListener('change', () => { only = filter.value; editing = null; render(); });
+  sheet.append(head, filter, content, foot, toasts);
   root.appendChild(sheet);
 
   document.addEventListener('keydown', (e) => {
@@ -60,14 +64,23 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
 
   function render() {
     content.textContent = '';
+    const contexts = [...new Set([...lists.coming, ...lists.earlier].map((r) => r.context).filter(Boolean))].sort();
+    if (!contexts.includes(only)) only = '';
+    filter.textContent = '';
+    for (const [value, name] of [['', 'All workspaces'], ...contexts.map((c) => [c, c])]) {
+      const o = el('option', '', name); o.value = value; filter.appendChild(o);
+    }
+    filter.value = only;
+    filter.hidden = !contexts.length;
+    const shown = (rows) => (only ? rows.filter((r) => r.context === only) : rows);
     if (!lists.coming.length && !lists.earlier.length) {
       const empty = el('div', 'mempty');
       empty.append(el('h3', '', 'No reminders'), el('div', '', 'Just say “remind me at 4 to call Mum”, or “in 20 minutes”, and it will show up here.'));
       content.appendChild(empty);
       return;
     }
-    group('Coming up', lists.coming, true);
-    group('Earlier', lists.earlier, false);
+    group('Coming up', shown(lists.coming), true);
+    group('Earlier', shown(lists.earlier), false);
   }
 
   function group(name, rows, canEdit) {
@@ -84,6 +97,7 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
     const grow = el('div', 'grow');
     grow.appendChild(el('div', '', r.text));
     line.appendChild(grow);
+    if (r.context) line.appendChild(el('span', 'tag', r.context));
     const tag = r.state === 'snoozed' ? `Snoozed until ${hhmm(r.snoozeUntil)}` : TAGS[r.state];
     if (tag) line.appendChild(el('span', `tag${r.state === 'missed' ? ' amber' : ''}`, tag));
     if (canEdit) {
