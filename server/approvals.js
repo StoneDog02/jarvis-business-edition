@@ -148,20 +148,25 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     a.cancel = { at: now(), reason: 'timeout' };
     timedOut.set(a.sessionId, a.id);
     save(a); log(a, 'timeout');
-    onNote(a.sessionId, `The approval card for ${aboutText(a)} cancelled itself after 5 minutes with no answer, so ${KINDS[a.kind].nothing}.`);
+    onNote(a.sessionId, `The approval card for ${noted(a)} cancelled itself after 5 minutes with no answer, so ${KINDS[a.kind].nothing}.`);
     return true;
   }
   /** Is the 5 minutes up? (Checked on every answer, not only by the timer.) */
   const lapsed = (a) => a.state === 'waiting' && now() >= a.expiresAt;
 
   const changed = (a) => !!a.account && accountFor(a.scope).stamp !== a.account.stamp;
+  /**
+   * What later turns of the chat may be told. A card for another workspace's calendar is only
+   * ever described by that calendar's name.
+   */
+  const noted = (a) => (a.elsewhere ? `a change on the ${a.elsewhere} calendar` : aboutText(a));
   /** The account changed under an open card: Cancelled, and it can't be tried again. */
   function voided(a) {
     disarm(a);
     a.state = 'cancelled';
     a.cancel = { at: now(), reason: 'account' };
     save(a); log(a, 'cancelled-account');
-    onNote(a.sessionId, `The approval card for ${aboutText(a)} was cancelled because the Google account changed, so ${KINDS[a.kind].nothing}.`);
+    onNote(a.sessionId, `The approval card for ${noted(a)} was cancelled because the Google account changed, so ${KINDS[a.kind].nothing}.`);
   }
   const stillOpen = (a) => a.state === 'waiting' || (a.state === 'failed' && !a.closed);
   /** After any account change: cancel every open card prepared under the old one. */
@@ -194,7 +199,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     // `draft.account`: the account the details were read from, when that was before now.
     const account = draft.account ?? (accountFor ? accountFor(scope) : null);
     const a = {
-      id, sessionId, account: account ? deepFreeze({ stamp: account.stamp, email: account.email || '' }) : null, kind: draft.kind, proposedAt: now(), expiresAt: 0, state: 'waiting', mode: 'send',
+      id, sessionId, elsewhere: draft.elsewhere || null, account: account ? deepFreeze({ stamp: account.stamp, email: account.email || '' }) : null, kind: draft.kind, proposedAt: now(), expiresAt: 0, state: 'waiting', mode: 'send',
       scope, card: deepFreeze({ ...draft.card, lines }), plan: deepFreeze(draft.plan), facts: deepFreeze(draft.facts),
       approvals: [], fresh: true, asked: false, updated: !!old, ready: false,
     };
@@ -234,7 +239,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
       a.state = 'cancelled';
       a.cancel = { at: now(), by: how.by, words: how.words, reason: how.reason || 'no' };
       save(a); log(a, 'cancelled');
-      if (how.by === 'click') onNote(sessionId, `The owner clicked Cancel on the approval card for ${aboutText(a)}, so ${k.nothing}.`);
+      if (how.by === 'click') onNote(sessionId, `The owner clicked Cancel on the approval card for ${noted(a)}, so ${k.nothing}.`);
       return { action: a, view: view(a), say: how.reason === 'unclear' ? LEAVE_IT(a.kind) : k.no };
     }
     const fresh = a.state === 'waiting' && (decision === 'approve' || (decision === 'draft' && a.kind === 'email'));
@@ -257,7 +262,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     const words = a.state === 'done' ? doneWords(a) : failureWords(a, a.state === 'unknown' ? 'unknown' : a.failure);
     const say = a.state === 'done' && a.result.afterAll ? `It went through after all. ${words.say}` : words.say;
     if (how.by === 'click') {
-      onNote(sessionId, `The owner clicked ${a.approvals.at(-1).button} on the approval card for ${aboutText(a)}. Result: ${say}`);
+      onNote(sessionId, `The owner clicked ${a.approvals.at(-1).button} on the approval card for ${noted(a)}. Result: ${a.elsewhere ? (a.state === 'done' ? 'done.' : 'not done.') : say}`);
     }
     return { action: a, view: view(a), say };
   }
@@ -427,7 +432,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     return v;
   }
 
-  return { dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText };
+  return { dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText, noted };
 }
 
 // ---------------------------------------------------------------- the Activity record (AC-35)

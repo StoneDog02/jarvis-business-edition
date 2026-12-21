@@ -45,15 +45,26 @@ export function createConversation() {
     /** Store what Claude wrote (used if the browser never reports what was spoken). */
     written(id, text) {
       const t = findReply(id);
-      if (t && !t.settled) t.text = text;
+      if (t && !t.settled) t.text = t.marker ?? text;
     },
+
+    /**
+     * This reply uses details that mustn't be carried into later turns (another workspace's
+     * calendar): only `marker` is ever kept of it, whatever was written or spoken.
+     */
+    seal(id, marker) {
+      const t = findReply(id);
+      if (t && !t.settled) t.text = t.marker = marker;
+    },
+    markerOf: (id) => findReply(id)?.marker ?? null,
 
     /** Record what was actually said. Once settled, a turn never changes again. */
     spoken(id, text, interrupted) {
       const t = findReply(id);
       if (!t || t.settled) return false;
-      t.text = String(text || '');
-      t.interrupted = !!interrupted;
+      t.text = t.marker ?? String(text || '');
+      // A marker has no "words actually said" for the interruption note to point at.
+      t.interrupted = !t.marker && !!interrupted;
       t.settled = true;
       return true;
     },

@@ -131,6 +131,26 @@ export function createGoogleProfiles({ root = null, defaultDir = () => '', works
     return job;
   }
 
+  /**
+   * Every account some workspace or project has chosen, signed in or not (for the combined
+   * agenda, which names the ones it couldn't read). `scope`: one that uses it.
+   */
+  function everyAccount() {
+    const scopes = (workspaces?.list() || []).flatMap((w) => [w.id, ...w.projects.map((p) => `${w.id}/${p.id}`)]);
+    const seen = new Map();
+    for (const scope of [DEFAULT_OWNER, ...scopes]) {
+      const a = resolve(scope);
+      if (!seen.has(a.id)) seen.set(a.id, { ...a, scope });
+    }
+    // The same address connected twice is one calendar.
+    const byEmail = new Map();
+    for (const a of seen.values()) {
+      const key = (a.connected && a.email) || a.id;
+      if (!byEmail.has(key)) byEmail.set(key, a);
+    }
+    return [...byEmail.values()];
+  }
+
   /** Every connected account that some workspace or project uses (for meeting heads-ups). */
   function inUse() {
     const scopes = (workspaces?.list() || []).flatMap((w) => [w.id, ...w.projects.map((p) => `${w.id}/${p.id}`)]);
@@ -319,5 +339,5 @@ export function createGoogleProfiles({ root = null, defaultDir = () => '', works
     };
   }
 
-  return { resolve, identify, inUse, view, begin, confirm, cancel, disconnect, relink, assign };
+  return { resolve, identify, everyAccount, inUse, view, begin, confirm, cancel, disconnect, relink, assign };
 }

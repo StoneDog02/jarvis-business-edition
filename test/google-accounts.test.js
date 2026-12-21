@@ -90,8 +90,8 @@ test('connecting BODYiQ leaves Personal alone, and each sees only its own mail a
   await connect(win(j, 'bodyiq'), WORK);
   assert.deepEqual(snapshot(j.gwsDir), before);
 
-  const mine = (await win(j, 'personal').say("what's on today?")).reply;
-  const theirs = (await win(j, 'bodyiq').say("what's on today?")).reply;
+  const mine = (await win(j, 'personal').say("what's on my personal calendar today?")).reply;
+  const theirs = (await win(j, 'bodyiq').say("what's on my bodyiq calendar today?")).reply;
   assert.match(theirs, /Team standup \[work@bodyiq\.example\]/);
   assert.match(mine, /Team standup/);
   assert.doesNotMatch(mine, /bodyiq\.example/);
@@ -170,7 +170,7 @@ test('a missing or disconnected account never falls back to Personal', async (t)
   const out = await bodyiq.google('disconnect');
   assert.equal(out.connected, false);
   assert.equal(fs.existsSync(path.join(dir, 'google', 'bodyiq')), false);
-  assert.doesNotMatch((await bodyiq.say("what's on today?")).reply, /standup/i);
+  assert.doesNotMatch((await bodyiq.say("what's on my bodyiq calendar today?")).reply, /standup/i);
   const card = await bodyiq.card();
   if (card) await bodyiq.approve(card);
   assert.equal(j.googleWrites().length, 0);
@@ -228,14 +228,14 @@ test('enquiries from one mailbox are dropped when the workspace changes account'
   assert.equal((await bodyiq.post('/api/business/leads/list')).items.length, 0);
 });
 
-test('heads-ups cover every connected account; the brief only its own', async (t) => {
+test('heads-ups and the brief cover every connected account', async (t) => {
   const j = await startJarvis(t);
   await connect(win(j, 'bodyiq'), WORK);
   await j.post('/api/settings/set', { changes: { briefTime: '00:00' } });
   await j.post('/api/alerts/poll', { scope: 'personal' });
   const brief = JSON.stringify(await win(j, 'personal').post('/api/alerts/brief', { action: 'show' }));
-  assert.match(brief, /Team standup/);
-  assert.doesNotMatch(brief, /bodyiq\.example/);
+  assert.match(brief, /Team standup · Personal/);
+  assert.match(brief, /bodyiq\.example\] · BODYiQ/);
   const theirs = JSON.stringify(await win(j, 'bodyiq').post('/api/alerts/brief', { action: 'show' }));
   assert.match(theirs, /bodyiq\.example/);
 });

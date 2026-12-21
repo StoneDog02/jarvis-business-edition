@@ -97,7 +97,7 @@ function noticeContent(kind, data = {}) {
     case 'google-login': return {
       // Signing in is done per workspace, on the Google tab (AC-30).
       title: 'Google sign-in needed',
-      text: `I can’t see ${data.account ? `the ${data.account} calendar or email` : 'the calendar or email for this workspace'} until you sign in to Google again. Everything else keeps working. Open Google settings and click Reconnect.`,
+      text: `I can’t see ${data.account ? `the ${data.account} calendar or email` : 'the calendar or email for this workspace'} until you sign in to Google again. Everything else keeps working. ${data.account ? `Switch to ${data.account}, open Google settings` : 'Open Google settings'} and click Reconnect.`,
       buttons: [['Open Google settings', 'google-open'], ['Check again', 'google-check'], ['Dismiss', 'dismiss']], amber: true };
     case 'google-permission': return {
       title: 'Google permission needed',

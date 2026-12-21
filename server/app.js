@@ -19,6 +19,7 @@ import { findTool } from './tools/index.js';
 import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
 import { createGoogleProfiles } from './google-profiles.js';
+import { createAgenda } from './agenda.js';
 import { createApprovals, approvalAnswer, APPROVAL_MS, TIMED_OUT_LINE, KINDS } from './approvals.js';
 import { createActivity, activityRow } from './activity.js';
 import { notePeople, addressesIn } from './tools/people.js';
@@ -243,6 +244,12 @@ export function createApp({
     },
   });
   void accounts.identify('default');
+  // Every calendar together (server/agenda.js). Email and Drive never go through this.
+  const agenda = createAgenda({ accounts, workspaces, readerFor });
+  /** Kept in a chat in place of a reply that used another workspace's calendar. */
+  const marker = (labels, what) => (what === 'change' ? `(Prepared a change on the ${labels.join(' + ')} calendar.)` : `(Displayed combined agenda for ${labels.join(' + ')}.)`);
+  /** Tools that would copy what a reply has read into memory, reminders or an email. */
+  const COPIES = ['remember', 'update_memory', 'forget', 'set_reminder', 'change_reminder', 'propose_email'];
   const sessions = createSessions();
   /** A line for Claude, sent with their next message (what happened on the card meanwhile). */
   function noteFor(sessionId, text) {
@@ -255,8 +262,9 @@ export function createApp({
     onNote: noteFor,
     onDone(a, answer) {
       // A new event gets a ref, so "move it to 4" can find it.
-      if (a.kind !== 'event-add') return;
-      const ref = eventRef(sessions.get(a.sessionId).meta, a.plan.send.body.id);
+      if (a.kind !== 'event-add' || a.elsewhere) return;
+      const account = accounts.resolve(a.scope || DEFAULT_SCOPE).id;
+      const ref = eventRef(sessions.get(a.sessionId).meta, a.plan.send.body.id, { account, scope: a.scope });
       noteFor(a.sessionId, `The event "${a.facts.title}" is now on their calendar (${a.facts.when}); its ref is ${ref}.`);
     },
   });
@@ -267,7 +275,12 @@ export function createApp({
   const alerts = createAlerts({
     root: alertsRoot, reminders, settings: alertSettings, now: clock.now, logs, spend,
     accounts: () => accounts.inUse().map((a) => ({ ...a, reader: readerFor(a.scope) })),
-    briefAccount: (scope) => ({ stamp: accounts.resolve(scope || workspaces.active()).stamp, reader: readerFor(scope || workspaces.active()) }),
+    briefAccount: (scope) => {
+      const here = scope || workspaces.active();
+      // The brief's calendar is every account's, so a change to any of them makes a new one.
+      const stamp = [accounts.resolve(here), ...accounts.everyAccount()].map((a) => a.stamp).join(',');
+      return { stamp, reader: readerFor(here), events: async (from, to) => { const view = agenda.forScope(here); return { ...await view.read(view.pick('all').sources, from, to), several: view.several() }; } };
+    },
     // Business Edition: the brief starts with customer enquiries waiting for a reply, those of
     // the workspace whose window asked (they are saved there and nowhere else).
     getLeads: async (scopeId) => { const { leads } = contextFor(scopeId || workspaces.active()); return services.brain.ready ? leads.refresh() : leads.view(); },
@@ -434,7 +447,10 @@ export function createApp({
     const shared = inherited.length
       ? `\n\nSaved memory for all of ${ws.parent.scope.label} (read only here; the memory tools can't change these):\n${inherited.map((f) => `- (${f.group}) ${f.text}`).join('\n')}`
       : '';
-    return `${ws.business.contextForPrompt()}\n\n${ws.memory.factsForPrompt()}${shared}`;
+    const calendars = agenda.forScope(ws.scope.id).several()
+      ? `\n\nCalendars they can ask about: ${workspaces.list().flatMap((w) => [`${w.id} (${w.name})`, ...w.projects.map((p) => `${w.id}/${p.id} (${p.name})`)]).join(', ')}. This window is ${ws.scope.id} (${ws.scope.label}).`
+      : '';
+    return `${ws.business.contextForPrompt()}\n\n${ws.memory.factsForPrompt()}${shared}${calendars}`;
   }
   /**
    * The workspace a request came from. The page names it, so a second window that switches
@@ -553,7 +569,7 @@ export function createApp({
       try {
         const out = await proposeEmailTool.run(input, {
           google: readerFor(scope.id, account.stamp), session: meta, now: clock.now,
-          propose: (draft) => approvals.propose(sessionId, { ...draft, scope: scope.id, account }),
+          propose: ({ target, ...draft }) => approvals.propose(sessionId, { ...draft, scope: scope.id, account }),
         });
         const views = (out.events || []).filter((e) => e.type === 'action').map((e) => e.action);
         if (!views.length) return [409, { ok: false, kind: 'card', problem: String(out.result || '').slice(0, 300) }];
@@ -688,19 +704,33 @@ export function createApp({
       // Tools run here on the Mac; what they changed or found is shown on the page (pill, card,
       // source, email list). A Google look-up first tells the page what it is checking, and
       // whether anything has been said yet this turn (if not, the page says "Let me check.", AC-4).
+      // Another workspace's calendar was used: only a marker is kept of this reply.
+      const combinedFrom = new Set();
+      const combined = (labels, what) => {
+        for (const l of labels) combinedFrom.add(l);
+        const already = convo.markerOf(replyId);
+        if (!already || !what) convo.seal(replyId, marker([...combinedFrom], what));
+      };
       const runTool = async (name, input) => {
         // Stopped: the rest of this reply's tool calls don't run (BUG-58).
         if (abort.signal.aborted) return { result: 'Stopped: The owner interrupted.', isError: true };
         const tool = findTool(name);
         if (!tool) return { result: `There is no tool called ${name}.`, needsReply: true, isError: true };
+        if (combinedFrom.size && COPIES.includes(name)) {
+          return { result: 'Not done: another workspace’s calendar was read in this reply, and Jarvis doesn’t copy that into notes, reminders or emails. Tell the owner: "Ask me that again as its own request."', needsReply: true, isError: true };
+        }
         if (tool.lookup) emit({ type: 'lookup', what: tool.lookup, quiet: !written.trim() });
         // Tools get the Google reader, a way to put up a card, and the Activity record to read:
         // never the writer, and never a way to approve.
         const out = await tool.run(input, {
           store: memory, session: meta, newId: () => `p${++proposalNo}`, google: readerFor(scope.id, account.stamp),
           reminders, now: clock.now, scope: scope.id, labelOf: (id) => workspaces.label(id),
-          propose: (draft) => {
-            const made = approvals.propose(body.sessionId, { ...draft, scope: scope.id, account });
+          agenda: agenda.forScope(scope.id), combined,
+          propose: ({ target, ...draft }) => {
+            // The card belongs to the calendar it changes: that account, its record and its name.
+            const made = approvals.propose(body.sessionId, target?.foreign
+              ? { ...draft, scope: target.scope, account: accounts.resolve(target.scope), elsewhere: target.label }
+              : { ...draft, scope: scope.id, account });
             if (made.action) madeHere.push(made.action.id);
             return made;
           },
@@ -763,6 +793,8 @@ export function createApp({
    */
   async function answerCard(res, convo, sessionId, text, action, before, maybeEcho = false) {
     const k = KINDS[action.kind];
+    // Jarvis's words about another calendar's card aren't kept either.
+    const seal = action.elsewhere ? `(Answered an approval card for the ${action.elsewhere} calendar.)` : null;
     // A spoken one-word yes that is also the last word Jarvis just said may be its own voice
     // coming back (the page flags it): it is asked about, never taken as a yes (BUG-57).
     const heard = approvalAnswer(text, action.kind);
@@ -779,30 +811,30 @@ export function createApp({
         if (action.failure === 'google-login') emit({ type: 'google', kind: 'login' });
         if (action.failure === 'google-permission') emit({ type: 'google', kind: 'permission' });
         return out.say;
-      });
+      }, seal);
       return true;
     }
     if (go) {
       // Other things were said since the card came up: make sure this yes is meant for it.
       approvals.asked(action);
-      await answerLocally(res, convo, text, async () => `Do you mean ${approvals.aboutText(action)}? ${k.ask}`);
+      await answerLocally(res, convo, text, async () => `Do you mean ${approvals.aboutText(action)}? ${k.ask}`, seal);
       return true;
     }
     if (action.asked || ((said === 'no' || said === 'unclear') && action.fresh)) {
       if (said === 'unclear' && !action.asked) {
         approvals.asked(action);
-        await answerLocally(res, convo, text, async () => k.ask);
+        await answerLocally(res, convo, text, async () => k.ask, seal);
         return true;
       }
       const reason = said === 'no' ? 'no' : said === 'unclear' ? 'unclear' : 'moved-on';
       const out = await approvals.decide(sessionId, action.id, 'cancel', { by: 'said', words: cutText(text, 200), reason });
       if (said === 'no' || said === 'unclear') {
-        await answerLocally(res, convo, text, async (emit) => { emit({ type: 'action', action: out.view }); return out.say; });
+        await answerLocally(res, convo, text, async (emit) => { emit({ type: 'action', action: out.view }); return out.say; }, seal);
         return true;
       }
       // After "Send it, or not?" they moved on to something else: Cancelled, and Claude answers them.
       before.push({ type: 'action', action: out.view });
-      noteFor(sessionId, `The owner didn't give a clear yes, so the approval card for ${approvals.aboutText(action)} was cancelled and ${k.nothing}.`);
+      noteFor(sessionId, `The owner didn't give a clear yes, so the approval card for ${approvals.noted(action)} was cancelled and ${k.nothing}.`);
       return false;
     }
     approvals.stale(sessionId);
@@ -814,11 +846,12 @@ export function createApp({
    * ("yes" plays it: the brief is then this reply, so it is in the record like anything Jarvis says).
    */
   async function answerAlert(res, convo, text, key, said) {
-    await answerLocally(res, convo, text, async (emit) => {
+    await answerLocally(res, convo, text, async (emit, sealAs) => {
       if (said === 'play' || said === 'show') {
         const out = await alerts.openBrief(said, convo.meta.scope);
         if (!out.ok) return 'That brief has already gone.';
         emit({ type: 'alert', kind: 'brief', view: out.view });
+        if (said === 'play' && out.combined) sealAs(marker(out.combined));
         return said === 'play' ? out.say : 'Here it is.';
       }
       const out = alerts.act(key, said);
@@ -832,7 +865,7 @@ export function createApp({
    * A reply written here, not by Claude, recorded like any reply. `work(emit)` may show card
    * changes, and returns what Jarvis says.
    */
-  async function answerLocally(res, convo, text, work) {
+  async function answerLocally(res, convo, text, work, seal = null) {
     const meta = convo.meta;
     const { memory } = contextFor(meta.scope);
     if (!meta.conversationId) meta.conversationId = memory.newConversationId();
@@ -841,9 +874,10 @@ export function createApp({
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const emit = (obj) => { if (!res.destroyed) res.write(JSON.stringify(obj) + '\n'); };
     emit({ type: 'start', replyId });
+    if (seal) convo.seal(replyId, seal);
     let reply;
     try {
-      reply = await work(emit);
+      reply = await work(emit, (m) => convo.seal(replyId, m));
     } catch (err) {
       logs.error('approval', err);
       reply = 'Something went wrong on my side, so I didn’t do it.';
@@ -957,10 +991,11 @@ export function createApp({
               return;
             }
             const said = cutText(body.text || '', 20000);
+            const sealed = convo.markerOf(replyId);
             const ok = convo.spoken(replyId, said, !!body.interrupted);
             // Only what was actually said is saved (AC-7).
             if (ok && convo.meta.conversationId) {
-              convo.savedAs(replyId, keep(() => memory.addTurn(convo.meta.conversationId, { role: 'assistant', text: said, interrupted: !!body.interrupted })));
+              convo.savedAs(replyId, keep(() => memory.addTurn(convo.meta.conversationId, { role: 'assistant', text: sealed ?? said, interrupted: !sealed && !!body.interrupted })));
             }
             send(res, 200, { ok });
             return;

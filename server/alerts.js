@@ -21,7 +21,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fetchEvents, findEmails, IMPORTANT_QUERY, IMPORTANT_MAX, markCalendar, markEmail, oneLine, dayName, clock, sameDay } from './tools/google.js';
+import { mergeEvents } from './agenda.js';
+import { fetchEvents, whyFailed, findEmails, IMPORTANT_QUERY, IMPORTANT_MAX, markCalendar, markEmail, oneLine, dayName, clock, sameDay } from './tools/google.js';
 import { DEFAULT_VOICE_PER_1K_CHARS, DEFAULT_LISTEN_PER_MINUTE } from './prices.js';
 import { warningSpoken, warningLine, monthKey } from './spend.js';
 import { writeJsonFile, reminderView, hhmm, alertLine, shownText, speakable, spokenTime, SNOOZE_MS, whenLabel } from './reminders.js';
@@ -202,7 +203,7 @@ async function readMeetings(google, from, to) {
   for (const e of events) {
     const item = byId.get(e.id);
     if (!e.id || e.allDay || e.declined || !item) continue;
-    out.push({ id: e.id, key: `${e.id}|${new Date(e.start).toISOString()}`, title: e.title, location: e.location, start: +e.start, end: +e.end, link: videoLink(item), guests: guestNames(item) });
+    out.push({ id: e.id, uid: e.uid, own: e.own, key: `${e.id}|${new Date(e.start).toISOString()}`, title: e.title, location: e.location, start: +e.start, end: +e.end, link: videoLink(item), guests: guestNames(item) });
   }
   return out;
 }
@@ -216,11 +217,17 @@ export function briefRequest(b) {
     `Give the owner their morning brief for today, ${b.day}, as one short spoken reply: under 200 words, well under 90 seconds read aloud. `
     + 'Start with "Good morning." Mention the day\'s events in order with their times, who needs a reply in the important email, and the reminders. '
     + 'The full lists are on their screen, so pick what matters and keep it easy to listen to. Plain spoken sentences only.'];
-  if (b.google) parts.push('Their Google login has expired, so today\'s events and email can\'t be seen. Say so in one short sentence; the screen shows how to sign in.');
-  else {
+  if (b.missing?.length) parts.push(`Some calendars couldn't be read: ${b.missing.join(', ')}. Say so in one short sentence.`);
+  if (b.google && b.agenda) parts.push('This workspace\'s email can\'t be seen just now. Say so in one short sentence; the screen shows how to sign in.');
+  else if (b.google) parts.push('Their Google login has expired, so today\'s events and email can\'t be seen. Say so in one short sentence; the screen shows how to sign in.');
+  if (!b.google) {
     // Business Edition: customer enquiries still waiting for a reply come first.
     if (Array.isArray(b.leads)) parts.push(`Customer enquiries waiting for a reply (${b.leads.length}). Mention these first, especially any waiting over a day or marked urgent; the owner can see Jarvis's draft replies on the Business page, Leads tab:\n${markEmail(b.leads.length ? b.leads.map((l) => `- ${l.name}: ${l.what}${l.urgent ? ' (urgent)' : ''}${l.waiting ? ' (waiting over a day)' : ' (new)'}`).join('\n') : '- None.')}`);
+  }
+  if (!b.google || b.agenda) {
     parts.push(`Today's events (${b.events.length}):\n${markCalendar(b.events.length ? b.events.map((e) => `- ${e.time}: ${e.title}${e.place ? ` (${e.place})` : ''}`).join('\n') : '- Nothing on the calendar.')}`);
+  }
+  if (!b.google) {
     parts.push(`Important unread email from the last 24 hours (${b.emails.length}):\n${markEmail(b.emails.length ? b.emails.map((e) => `From: ${e.from}\nSubject: ${e.subject}\nReceived: ${e.when}\nPreview: ${e.preview}`).join('\n\n') : 'None.')}`);
   }
   parts.push(`Their reminders today (${b.reminders.length}), set by them:\n${b.reminders.length ? b.reminders.map((r) => `- ${r.time}: ${r.text}`).join('\n') : '- None.'}`);
@@ -230,23 +237,29 @@ export function briefRequest(b) {
 /** "3 events, 2 important emails, 1 reminder." (alerts.html 7) */
 export function briefCounts(b) {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-  const google = b.google ? [] : [
-    ...(Array.isArray(b.leads) && b.leads.length ? [n(b.leads.length, 'enquiry to answer', 'enquiries to answer')] : []),
-    n(b.events.length, 'event', 'events'), n(b.emails.length, 'important email', 'important emails')];
+  const google = [
+    ...(!b.google && Array.isArray(b.leads) && b.leads.length ? [n(b.leads.length, 'enquiry to answer', 'enquiries to answer')] : []),
+    ...(!b.google || b.agenda ? [n(b.events.length, 'event', 'events')] : []),
+    ...(b.google ? [] : [n(b.emails.length, 'important email', 'important emails')])];
   return `${[...google, n(b.reminders.length, 'reminder', 'reminders')].join(', ')}.`;
 }
 
 /** Said from code when Claude can't be reached: still the day in a few sentences. */
 export function briefFallback(b) {
   const out = ['Good morning.'];
-  if (b.google) out.push('I can’t see your calendar or email because your Google login has expired.');
-  else {
+  const events = () => {
     const timed = b.events.filter((e) => e.time !== 'All day');
+    out.push(b.events.length ? `You have ${b.events.length} event${b.events.length === 1 ? '' : 's'} today${timed[0] ? `, starting with ${timed[0].title} at ${timed[0].time.split('–')[0]}` : ''}.` : 'Nothing on your calendar today.');
+  };
+  if (b.missing?.length) out.push(`I couldn’t read every calendar: ${b.missing.join(', ')}.`);
+  if (b.google && b.agenda) { out.push('I can’t see this workspace’s email just now.'); events(); }
+  else if (b.google) out.push('I can’t see your calendar or email because your Google login has expired.');
+  else {
     if (Array.isArray(b.leads) && b.leads.length) {
       const late = b.leads.filter((l) => l.waiting || l.urgent).length;
       out.push(`${b.leads.length === 1 ? 'One customer enquiry needs' : `${b.leads.length} customer enquiries need`} a reply${late ? `, ${late === b.leads.length ? (late === 1 ? 'and it has' : 'all') : `${late} of them`} waiting over a day or marked urgent` : ''}. Draft replies are on the Business page.`);
     }
-    out.push(b.events.length ? `You have ${b.events.length} event${b.events.length === 1 ? '' : 's'} today${timed[0] ? `, starting with ${timed[0].title} at ${timed[0].time.split('–')[0]}` : ''}.` : 'Nothing on your calendar today.');
+    events();
     out.push(b.emails.length ? `There ${b.emails.length === 1 ? 'is 1 important unread email' : `are ${b.emails.length} important unread emails`}.` : 'No important unread email.');
   }
   if (b.reminders.length) out.push(`And ${b.reminders.length === 1 ? 'one reminder' : `${b.reminders.length} reminders`}: ${b.reminders.map((r) => `${speakable(r.text)} at ${r.spoken}`).join(', ')}.`);
@@ -348,7 +361,10 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       for (const r of results) calendars.set(r.a.id, { stamp: r.a.stamp, items: r.items });
       const several = list.length > 1;
       // The default account keeps the plain keys, so alerts already dismissed stay dismissed.
-      meetings = results.flatMap((r) => r.items.map((m) => ({ ...m, key: r.a.id === 'default' ? m.key : `${r.a.id}|${m.key}`, account: several ? r.a.label : '' })));
+      const keyed = results.map((r) => ({ source: r.a, events: r.items.map((m) => ({ ...m, key: r.a.id === 'default' ? m.key : `${r.a.id}|${m.key}` })) }));
+      // A meeting on two connected calendars is one heads-up. `aliases`: its key in each.
+      meetings = mergeEvents(keyed).map((m) => ({ ...m, account: several ? m.label : '',
+        aliases: keyed.flatMap((k) => k.events.filter((e) => m.copies.some((c) => c.id === e.id && c.account === k.source.id)).map((e) => e.key)) }));
       const bad = results.find((r) => r.problem);
       // Offline says nothing new about a login already known to be out.
       if (bad || !results.some((r) => r.failed)) { calendarProblem = bad?.problem ?? null; problemLabel = bad && several ? bad.a.label : ''; }
@@ -383,10 +399,20 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     const reading = (async () => {
       const [from, to] = dayBounds(t);
       const data = { day: dayName(new Date(t)), events: [], emails: [], reminders: [], google: null };
+      // Events they declined aren't part of their day.
+      const listed = (events, several) => events.filter((e) => !e.declined)
+        .map((e) => ({ time: e.allDay ? 'All day' : `${clock(e.start)}–${clock(e.end)}`, title: several ? `${e.title} · ${e.label}` : e.title, place: e.location || '' }));
       try {
-        const events = await fetchEvents(reader, from, to);
-        // Events they declined aren't part of their day.
-        data.events = events.filter((e) => !e.declined).map((e) => ({ time: e.allDay ? 'All day' : `${clock(e.start)}–${clock(e.end)}`, title: e.title, place: e.location || '' }));
+        // Every connected calendar, when there are accounts to combine. Email is never combined.
+        const all = account?.events ? await account.events(from, to) : null;
+        if (all && all.labels.length) {
+          data.agenda = true;
+          data.events = listed(all.events, all.several);
+          data.missing = all.failed.map((f) => `${f.label} (it ${whyFailed(f.kind)})`);
+          data.combined = all.foreign ? all.labels : null;
+        } else {
+          data.events = listed(await fetchEvents(reader, from, to), false);
+        }
         const { emails } = await findEmails(reader, IMPORTANT_QUERY, IMPORTANT_MAX, t);
         data.emails = emails.map((e) => ({ from: e.name, subject: e.subject, when: e.when, shown: shortWhen(e.when), preview: e.snippet }));
         // Business Edition: enquiries not answered yet (the lead spotter). A failure here leaves them out.
@@ -399,7 +425,8 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       } catch (err) {
         if (!['google-login', 'google-permission', 'google-missing', 'google-timeout', 'google-error'].includes(err?.kind)) throw err;
         data.google = err.kind === 'google-login' || err.kind === 'google-permission' ? 'login' : 'error';
-        data.events = []; data.emails = [];
+        if (!data.agenda) data.events = [];
+        data.emails = [];
       }
       data.reminders = reminders.open().filter((r) => r.dueAt >= +from && r.dueAt < +to)
         .map((r) => ({ time: hhmm(r.dueAt), text: tagged(shownText(r.text), r.scope), spoken: spokenTime(r.dueAt) }));
@@ -449,14 +476,17 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   }
   /** The full brief on screen (alerts.html 8, 9), from code. */
   function briefSections(b) {
-    if (!b.google && !b.events.length && !b.emails.length && !b.reminders.length && !(b.leads || []).length) {
+    if (!b.google && !b.missing?.length && !b.events.length && !b.emails.length && !b.reminders.length && !(b.leads || []).length) {
       return { quiet: 'Nothing on your calendar today, no important unread email, and no reminders. Enjoy it.', sections: [] };
     }
     const sections = [];
-    if (b.google) sections.push({ title: 'Today’s events and email', note: b.google === 'login' ? 'I can’t see these right now because your Google login has expired.' : 'I couldn’t reach Google just now, so these are missing. Try again in a minute.', signIn: b.google === 'login', rows: [] });
+    const events = () => sections.push({ title: 'Today’s events', rows: b.events.map((e) => ({ time: e.time, text: e.title, note: e.place })), empty: 'Nothing on your calendar today.' });
+    if (b.missing?.length) sections.push({ title: 'Not included', note: `I couldn’t read: ${b.missing.join(', ')}.`, rows: [] });
+    if (b.google && b.agenda) events();
+    if (b.google) sections.push({ title: b.agenda ? 'Email' : 'Today’s events and email', note: b.google === 'login' ? 'I can’t see these right now because your Google login has expired.' : 'I couldn’t reach Google just now, so these are missing. Try again in a minute.', signIn: b.google === 'login', rows: [] });
     else {
       if (Array.isArray(b.leads)) sections.push({ title: 'Enquiries to answer', rows: b.leads.map((l) => ({ time: l.urgent ? 'Urgent' : l.waiting ? 'Over a day' : 'New', text: l.name, note: l.what })), empty: 'No enquiries waiting for a reply.' });
-      sections.push({ title: 'Today’s events', rows: b.events.map((e) => ({ time: e.time, text: e.title, note: e.place })), empty: 'Nothing on your calendar today.' });
+      events();
       sections.push({ title: 'Important unread email', rows: b.emails.map((e) => ({ time: e.shown, text: e.from, note: e.subject })), empty: 'No important unread email.' });
     }
     sections.push({ title: 'Reminders today', rows: b.reminders.map((r) => ({ time: r.time, text: r.text })), empty: 'No reminders today.' });
@@ -549,6 +579,8 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     for (const m of meetings) {
       const alertAt = m.start - lead;
       if (alertAt > t) continue;
+      // Already shown or dismissed under another copy's key: the same alert.
+      m.key = [m.key, ...(m.aliases || [])].find((k) => state.records[k]) || m.key;
       const rec = state.records[m.key];
       if (!rec) {
         const fresh = { key: m.key, kind: 'headsup', start: m.start, alertAt, at: t };
@@ -686,7 +718,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       say = brief.spoken;
       log({ kind: 'brief', state: 'played', words: say.split(/\s+/).length });
     }
-    return { ok: true, view: briefCard(rec, t, scope), say };
+    return { ok: true, view: briefCard(rec, t, scope), say, combined: data.combined ?? null };
   }
 
   /** Is this alert on screen right now (for a spoken answer)? Its kind, or null. */

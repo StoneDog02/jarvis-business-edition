@@ -130,7 +130,7 @@ async function useActions(said, t, tool, speak, state) {
     if (/pm/i.test(m[6] || '') || (!m[6] && hour < 8)) hour += hour < 12 ? 12 : 0;
     const dow = WEEKDAYS.indexOf(m[3].toLowerCase());
     const input = { title: `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} with ${name}`, date: dow >= 0 ? nextWeekday(dow) : localDay(1),
-      start_time: `${String(hour).padStart(2, '0')}:${m[5] || '00'}`, minutes: 30, guests: [name] };
+      start_time: `${String(hour).padStart(2, '0')}:${m[5] || '00'}`, minutes: 30, guests: [name], calendar: '' };
     const out = await tool('propose_event', input);
     state.lastEvent = input;
     await speak(out.isError ? (toldToSay(out.result) || 'I couldn’t set that up.') : 'Here’s the call. Shall I add it?');
@@ -146,7 +146,7 @@ async function useActions(said, t, tool, speak, state) {
     return true;
   }
   if (/\bcancel (?:my |the )?lunch\b/.test(t)) {
-    const out = await tool('calendar_events', { start_date: localDay(/\btomorrow\b/.test(t) ? 1 : 0), end_date: null });
+    const out = await tool('calendar_events', { start_date: localDay(/\btomorrow\b/.test(t) ? 1 : 0), end_date: null, calendar: 'all' });
     const ref = (/Lunch with Sara.*· ref (e\d+)/.exec(String(out.result)) || [])[1];
     if (!ref) { await speak('I can’t find a lunch on your calendar.'); return true; }
     const card = await tool('propose_event_remove', { event_ref: ref });
@@ -154,7 +154,7 @@ async function useActions(said, t, tool, speak, state) {
     return true;
   }
   if (/\bmove (?:the )?design review\b/.test(t)) {
-    const out = await tool('calendar_events', { start_date: localDay(1), end_date: null });
+    const out = await tool('calendar_events', { start_date: localDay(1), end_date: null, calendar: 'all' });
     const ref = (/Design review.*· ref (e\d+)/.exec(String(out.result)) || [])[1];
     const card = await tool('propose_event_change', { event_ref: ref || 'e0', new_date: null, new_start_time: '11:00', new_minutes: null });
     await speak(card.isError || !/approval card is on screen/.test(card.result) ? (toldToSay(card.result) || 'I can’t move that one.') : 'Here it is. Shall I move it?');
@@ -257,12 +257,15 @@ async function useGoogle(said, t, tool, speak) {
     await speak(toldToSay(out.result) || 'Something went wrong with Google.');
     return true;
   }
-  if (/\bwhat(?:'s| is) on\b|\bwhat have i got\b|\bmy (?:calendar|diary|schedule)\b/.test(t)) {
+  if (/\bwhat(?:'s| is) on\b|\bwhat have i got\b|\bwhat do i have\b|\bmy (?:calendar|diary|schedule|agenda)\b|\bmy week\b|\bmeetings\b/.test(t)) {
     const plus = /\btomorrow\b/.test(t) ? 1 : 0;
-    const out = await tool('calendar_events', { start_date: localDay(plus), end_date: null });
+    // "BODYiQ meetings" asks for that workspace's calendar; anything general for all of them.
+    const calendar = (/\b(bodyiq|freelance|takeoffs|personal)\b/.exec(t) || [])[1] || 'all';
+    const out = await tool('calendar_events', { start_date: localDay(plus), end_date: /\bweek\b/.test(t) ? localDay(6) : null, calendar });
     if (out.isError) { await speak(toldToSay(out.result) || 'I couldn’t read your calendar.'); return true; }
     const items = String(out.result).split('\n').map((l) => /^- (.+?): (.+?)(?: · ref e\d+)?$/.exec(l)).filter(Boolean).map((x) => `${x[2]}, ${x[1].toLowerCase()}`);
-    await speak(items.length ? `${plus ? 'Tomorrow' : 'Today'} you have ${items.length} things: ${items.join('; ')}.` : 'Your calendar is clear.');
+    const missing = String(out.result).split('\n').find((l) => l.startsWith('Not included:'));
+    await speak((items.length ? `${/\bweek\b/.test(t) ? 'This week' : plus ? 'Tomorrow' : 'Today'} you have ${items.length} things: ${items.join('; ')}.` : 'Your calendar is clear.') + (missing ? ` ${missing}` : ''));
     return true;
   }
   if (/\bwhen am i free\b|\bam i free\b|\bfree time\b/.test(t)) {

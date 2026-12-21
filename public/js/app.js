@@ -78,7 +78,7 @@ const ui = createUI({
 // The email list for "anything important?" (AC-25), and the Google login notice (AC-30).
 onGoogleEvent((ev) => {
   if (ev.type === 'emails') ui.emailList(ev);
-  else if (ev.type === 'google' && ev.kind === 'login') ui.banner('google-login');
+  else if (ev.type === 'google' && ev.kind === 'login') ui.banner('google-login', { account: ev.account });
   else if (ev.type === 'google' && ev.kind === 'permission') ui.banner('google-permission');
 });
 /** "Check again" on the Google notice: no restart needed, the next question just works. */

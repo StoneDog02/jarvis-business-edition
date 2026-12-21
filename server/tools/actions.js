@@ -103,6 +103,9 @@ function resolveAll(session, names, what) {
   return { people };
 }
 
+/** "Your main calendar", or which one when there is more than one. */
+const calendarName = (ctx, target) => (target && ctx.agenda.several() ? `${target.label}${target.email ? ` (${target.email})` : ''}` : 'Your main calendar');
+
 /** "Sara will get an email invitation." / "Sara and Ali will get …" / "They'll get …" */
 function guestNote(people, what) {
   if (!people.length) return '';
@@ -145,22 +148,29 @@ export const proposeEventTool = {
         start_time: { type: 'string', description: 'The start, HH:MM, 24-hour, in their local time.' },
         minutes: { type: 'integer', description: 'How long it lasts, in minutes (30 if they didn\'t say).' },
         guests: { type: 'array', items: { type: 'string' }, description: 'People to invite: the name they used ("Sara") or an address. Empty for none.' },
+        calendar: { type: 'string', description: '"" for this window\'s workspace (the usual choice), or the one workspace or project id whose calendar they named. If their words point to more than one, ask which before calling this.' },
       },
-      required: ['title', 'date', 'start_time', 'minutes', 'guests'],
+      required: ['title', 'date', 'start_time', 'minutes', 'guests', 'calendar'],
       additionalProperties: false,
     },
   },
   needsApproval: true,
   lookup: 'calendar',
   run: guarded('calendar', async (input, ctx) => {
-    const { google, session, now = Date.now } = ctx;
+    const { session, now = Date.now } = ctx;
+    const target = ctx.agenda?.target(input.calendar);
+    if (target?.error) return problem(target.error);
+    if (target && !target.connected) return problem(`The ${target.label} calendar isn't connected. Tell the owner: "The ${target.label} Google account needs signing in first."`);
+    const google = target?.reader ?? ctx.google;
+    // Another account's calendar: its details are for this reply only.
+    if (target?.foreign) ctx.combined?.([target.label], 'change');
     const title = oneLine(input.title, 200);
     if (!title) return problem('The event needs a title.');
     const t = eventTimes(input.date, input.start_time, input.minutes, now());
     if (t.error) return problem(t.error);
     const guests = resolveAll(session, input.guests, 'guest');
     if (guests.error) return problem(guests.error);
-    const clash = await clashes(google, t.start, t.end, session);
+    const clash = await clashes(google, t.start, t.end, target?.foreign ? null : session);
     const people = guests.people;
     const id = newEventId();
     const when = `${dayName(t.start)}, ${spanText(t.start, t.end)}`;
@@ -169,7 +179,7 @@ export const proposeEventTool = {
       { label: 'Date', value: fullDay(t.start) },
       { label: 'Time', value: `${spanText(t.start, t.end)} (${lengthText(input.minutes)})` },
       ...(people.length ? [{ label: 'Attendees', value: people.map(personText).join(', '), note: guestNote(people, 'invite') }] : []),
-      { label: 'Calendar', value: 'Your main calendar' },
+      { label: 'Calendar', value: calendarName(ctx, target) },
       ...(clash.length ? [{ label: 'Clashes with', value: clash.join('; '), warn: true }] : []),
     ];
     const zone = timeZone();
@@ -191,7 +201,7 @@ export const proposeEventTool = {
         check: { eventId: id },
       },
     };
-    return showCard(ctx, draft, `add "${title}" on ${when}${people.length ? `, inviting ${people.map(firstName).join(' and ')}` : ''}`, 'propose_event',
+    return showCard(ctx, { ...draft, target }, `add "${title}" on ${when}${people.length ? `, inviting ${people.map(firstName).join(' and ')}` : ''}`, 'propose_event',
       clash.length ? ` It clashes with ${clash.join(' and ')}: mention that.` : '');
   }),
 };
@@ -200,9 +210,15 @@ export const proposeEventTool = {
 
 /** The event behind a ref, fresh from Google, and whether Jarvis may change it. */
 async function eventToChange(ctx, ref) {
-  const { google, session } = ctx;
-  const id = session?.eventRefs instanceof Map ? session.eventRefs.get(str(ref).trim()) : null;
+  const { session } = ctx;
+  const known = session?.eventRefs instanceof Map ? session.eventRefs.get(str(ref).trim()) : null;
+  const id = known?.id;
   if (!id) return { error: problem('That isn\'t an event ref from this conversation. Use calendar_events to find the event first, then pass the ref it gives.') };
+  // The ref says whose calendar it is on; nothing Claude says can move the change elsewhere.
+  const target = ctx.agenda?.target(known.scope || '');
+  if (target && (target.error || (known.account && target.id !== known.account))) return { error: problem('The Google account for that event has changed. Look it up again with calendar_events.') };
+  const google = target?.reader ?? ctx.google;
+  if (target?.foreign) ctx.combined?.([target.label], 'change');
   let item;
   try {
     item = await google.call('calendar events get', { calendarId: 'primary', eventId: id });
@@ -211,7 +227,7 @@ async function eventToChange(ctx, ref) {
     throw err;
   }
   if (!item || item.status === 'cancelled') return { error: problem('That event is no longer on their calendar. Tell the owner so.') };
-  notePeople(session, eventPeople(item));
+  if (!target?.foreign) notePeople(session, eventPeople(item));
   const title = oneLine(item.summary || 'Busy', 120);
   const others = (Array.isArray(item.attendees) ? item.attendees : []).filter((a) => a && a.email && !a.self && !a.resource)
     .map((a) => ({ name: oneLine(a.displayName || '', 120), address: String(a.email).toLowerCase() }));
@@ -227,7 +243,8 @@ async function eventToChange(ctx, ref) {
     return { error: { result: `Jarvis can only change events with a start and end time. Tell the owner: "${title} is an all-day event, so you'd need to change it in Google Calendar."`, needsReply: true } };
   }
   const start = new Date(item.start.dateTime), end = new Date(item.end?.dateTime || item.start.dateTime);
-  return { id, item, title, others, start, end, recurring: !!item.recurringEventId };
+  const calendar = ctx.agenda?.several() ? [{ label: 'Calendar', value: calendarName(ctx, target) }] : [];
+  return { id, item, title, others, start, end, recurring: !!item.recurringEventId, target, google, calendar };
 }
 
 export const proposeEventChangeTool = {
@@ -260,12 +277,13 @@ export const proposeEventChangeTool = {
     const t = eventTimes(input.new_date || ymd(ev.start), input.new_start_time || clock(ev.start), minutes, now());
     if (t.error) return problem(t.error);
     if (+t.start === +ev.start && +t.end === +ev.end) return problem('That is the time it already has. Ask the owner what to change.');
-    const clash = await clashes(ctx.google, t.start, t.end, ctx.session, ev.id);
+    const clash = await clashes(ev.google, t.start, t.end, ev.target?.foreign ? null : ctx.session, ev.id);
     const nowWhen = `${dayName(ev.start)}, ${spanText(ev.start, ev.end)}`;
     const newWhen = `${dayName(t.start)}, ${spanText(t.start, t.end)}`;
     const lines = [
       { label: 'Title', value: ev.title },
       { label: 'Now', value: nowWhen },
+      ...ev.calendar,
       { label: 'New time', value: newWhen },
       ...(ev.recurring ? [{ label: 'Repeats', value: 'Only this one, not the whole series' }] : []),
       ...(ev.others.length ? [{ label: 'Attendees', value: ev.others.map((p) => p.name || p.address).join(', '), note: guestNote(ev.others, 'change') }] : []),
@@ -285,7 +303,7 @@ export const proposeEventChangeTool = {
         check: { eventId: ev.id, start: +t.start, end: +t.end },
       },
     };
-    return showCard(ctx, draft, `move "${ev.title}" from ${nowWhen} to ${newWhen}${ev.recurring ? ' (only this one, not the whole series)' : ''}`, 'propose_event_change',
+    return showCard(ctx, { ...draft, target: ev.target }, `move "${ev.title}" from ${nowWhen} to ${newWhen}${ev.recurring ? ' (only this one, not the whole series)' : ''}`, 'propose_event_change',
       clash.length ? ` It would clash with ${clash.join(' and ')}: mention that.` : '');
   }),
 };
@@ -312,6 +330,7 @@ export const proposeEventRemoveTool = {
     const lines = [
       { label: 'Title', value: ev.title },
       { label: 'When', value: when },
+      ...ev.calendar,
       ...(ev.recurring ? [{ label: 'Repeats', value: 'Only this one, not the whole series' }] : []),
       ...(ev.others.length ? [{ label: 'Attendees', value: ev.others.map((p) => p.name || p.address).join(', '), note: guestNote(ev.others, 'remove') }] : []),
     ];
@@ -324,7 +343,7 @@ export const proposeEventRemoveTool = {
         check: { eventId: ev.id },
       },
     };
-    return showCard(ctx, draft, `remove "${ev.title}" on ${when}${ev.recurring ? ' (only this one, not the whole series)' : ''}`, 'propose_event_remove');
+    return showCard(ctx, { ...draft, target: ev.target }, `remove "${ev.title}" on ${when}${ev.recurring ? ' (only this one, not the whole series)' : ''}`, 'propose_event_remove');
   }),
 };
 

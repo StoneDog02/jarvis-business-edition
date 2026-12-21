@@ -208,7 +208,10 @@ function events(timeMin, timeMax) {
     base.push(...dayEvents(day, !base.length));
   }
   base.push(...soonEvents());
-  const inRange = applyWrites(base).map((e) => (e.summary ? { ...e, summary: mark(e.summary) } : e)).filter((e) => e.status !== 'cancelled' && endOf(e) > from && startOf(e) < to).sort((a, b) => startOf(a) - startOf(b));
+  // Ali's meetings are shared invitations: the same iCalUID in every account. The rest are each
+  // account's own.
+  const uid = (e) => e.iCalUID || (e.organizer?.self === false || e.organizer?.email === 'ali@example.com' ? `${e.id}@shared` : `${e.id}.${ACCOUNT}`);
+  const inRange = applyWrites(base).map((e) => ({ ...e, iCalUID: uid(e), ...(e.summary ? { summary: mark(e.summary) } : {}) })).filter((e) => e.status !== 'cancelled' && endOf(e) > from && startOf(e) < to).sort((a, b) => startOf(a) - startOf(b));
   return params.maxResults ? inRange.slice(0, params.maxResults) : inRange;
 }
 

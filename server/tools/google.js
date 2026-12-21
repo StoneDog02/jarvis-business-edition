@@ -111,6 +111,17 @@ export function googleProblem(err, what) {
   if (kind !== 'google-timeout' && kind !== 'google-error') throw err;   // a bug, not Google: let it show as one
   return { result: `${service} didn't answer. Tell the owner: "${service} didn't respond, so I can't see that yet. Try again in a minute."`, needsReply: true, isError: true, events: [] };
 }
+const WHY = {
+  'google-login': 'needs signing in again', 'google-permission': 'needs more permission', 'google-missing': 'isn’t set up',
+  'google-timeout': 'didn’t answer in time', 'google-error': 'couldn’t be reached',
+};
+export const whyFailed = (kind) => WHY[kind] || WHY['google-error'];
+/** Name the account on the window's sign-in notice. */
+const withAccount = (out, label) => (typeof label === 'string' ? { ...out, events: out.events.map((e) => ({ ...e, account: label })) } : out);
+/** The sign-in notice for calendars that couldn't be read. */
+const failureNotices = (failed) => failed.filter((f) => f.kind === 'google-login' || f.kind === 'google-permission')
+  .map((f) => ({ type: 'google', kind: f.kind === 'google-login' ? 'login' : 'permission', account: f.label }));
+
 /** Run a tool body; Google problems become a plain result instead of an error. */
 export const guarded = (what, body) => async (input, ctx) => {
   try { return await body(input, ctx); } catch (err) { return googleProblem(err, what); }
@@ -132,6 +143,8 @@ export function toEvent(item) {
     start,
     end: end && !Number.isNaN(+end) && end > start ? end : start,
     allDay,
+    uid: str(item.iCalUID),                       // the same for every copy of a shared event
+    own: item.organizer?.self === true || !item.organizer,
     declined,     // they said no: no heads-up either (AC-41)
     // Only timed events they hasn't marked "free" or declined make them busy (AC-24).
     blocks: !allDay && item.transparency !== 'transparent' && !declined,
@@ -148,7 +161,7 @@ export async function fetchEvents(google, from, to, session = null) {
     orderBy: 'startTime',
     maxResults: 250,
     timeZone: timeZone(),
-    fields: 'items(id,summary,location,start,end,status,transparency,recurringEventId,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),organizer(email,displayName,self),attendees(email,displayName,self,responseStatus,resource))',
+    fields: 'items(id,iCalUID,summary,location,start,end,status,transparency,recurringEventId,hangoutLink,conferenceData(entryPoints(entryPointType,uri)),organizer(email,displayName,self),attendees(email,displayName,self,responseStatus,resource))',
   });
   const items = (Array.isArray(data.items) ? data.items : []).filter((it) => it && it.status !== 'cancelled');
   if (session) notePeople(session, items.flatMap(eventPeople));
@@ -160,18 +173,20 @@ export const eventPeople = (item) => [item?.organizer, ...(Array.isArray(item?.a
   .filter((p) => p && p.email && !p.resource).map((p) => ({ name: oneLine(p.displayName || '', 120), address: String(p.email).toLowerCase() }));
 
 /** A short ref ("e3") for an event, kept for this conversation, so a change names a real event. */
-export function eventRef(session, id) {
+export function eventRef(session, id, from = null) {
   if (!session || !id) return null;
   if (!(session.eventRefs instanceof Map)) { session.eventRefs = new Map(); session.eventIds = new Map(); session.nextEventRef = 1; }
-  if (session.eventIds.has(id)) return session.eventIds.get(id);
+  const key = `${from?.account || ''}|${id}`;
+  if (session.eventIds.has(key)) return session.eventIds.get(key);
   const ref = `e${session.nextEventRef++}`;
-  session.eventRefs.set(ref, id);
-  session.eventIds.set(id, ref);
+  // Only ids: which event, and whose calendar it is on.
+  session.eventRefs.set(ref, { id, scope: from?.scope || null, account: from?.account || null });
+  session.eventIds.set(key, ref);
   return ref;
 }
 
-/** "- 09:30 to 10:00: Standup (at Room 2) · ref e3" */
-export function eventLine(e, ref = null) {
+/** "- 09:30 to 10:00: Standup (at Room 2) [BODYiQ] · ref e3" */
+export function eventLine(e, ref = null, label = '') {
   let when;
   if (e.allDay) {
     const lastDay = new Date(e.end.getFullYear(), e.end.getMonth(), e.end.getDate() - 1);
@@ -179,14 +194,15 @@ export function eventLine(e, ref = null) {
   } else {
     when = `${clock(e.start)} to ${clock(e.end)}${sameDay(e.start, e.end) ? '' : ` on ${dayName(e.end)}`}`;
   }
-  return `- ${when}: ${e.title}${e.location ? ` (at ${e.location})` : ''}${ref ? ` · ref ${ref}` : ''}`;
+  return `- ${when}: ${e.title}${e.location ? ` (at ${e.location})` : ''}${label ? ` [${label}]` : ''}${ref ? ` · ref ${ref}` : ''}`;
 }
 
 export const calendarEventsTool = {
   definition: {
     name: 'calendar_events',
-    description: 'Read the events on the owner\'s main Google Calendar for one day or a run of days, for questions like "what\'s on today?", '
-      + '"what have I got tomorrow?" or "what\'s on next week?". Work out the day or days from the local time note on their message. '
+    description: 'Read the events on the owner\'s Google calendars for one day or a run of days, for questions like "what\'s on today?", '
+      + '"what have I got tomorrow?", "what\'s on my agenda?" or "what\'s my week look like?". For general questions like these use calendar '
+      + '"all": every connected calendar, merged. Name one workspace or project only when they ask about it ("what BODYiQ meetings do I have?"). Work out the day or days from the local time note on their message. '
       + 'Call it straight away, without saying anything first.',
     strict: true,
     input_schema: {
@@ -194,17 +210,36 @@ export const calendarEventsTool = {
       properties: {
         start_date: { type: 'string', description: 'The first day, YYYY-MM-DD, in their local time.' },
         end_date: { type: ['string', 'null'], description: 'The last day (included), YYYY-MM-DD, or null for just the start day.' },
+        calendar: { type: 'string', description: '"all" for every connected calendar (the usual choice), "here" for only this window\'s workspace, or one workspace or project id from the list of calendars.' },
       },
-      required: ['start_date', 'end_date'],
+      required: ['start_date', 'end_date', 'calendar'],
       additionalProperties: false,
     },
   },
   needsApproval: false,   // reading only (AC-36)
   lookup: 'calendar',
-  run: guarded('calendar', async (input, { google, session }) => {
+  run: guarded('calendar', async (input, { google, session, agenda, combined }) => {
     const range = dayRange(input.start_date, input.end_date, MAX_DAYS);
     if (range.error) return { result: range.error, needsReply: true, isError: true };
-    const events = await fetchEvents(google, dayStart(range.first), dayStart(range.first, range.days), session);
+    const span = [dayStart(range.first), dayStart(range.first, range.days)];
+    let events;
+    let labelled = false;
+    let extra = '';
+    let shown = [];
+    if (agenda) {
+      const picked = agenda.pick(input.calendar);
+      if (picked.error) return { result: picked.error, needsReply: true, isError: true };
+      const out = await agenda.read(picked.sources, ...span, session);
+      // Nothing could be read: the usual sign-in words and notice.
+      if (!out.labels.length) return withAccount(googleProblem(out.failed[0].error, 'calendar'), picked.sources.length > 1 || out.failed[0].label);
+      events = out.events;
+      labelled = agenda.several();
+      if (out.foreign) combined?.(out.labels);
+      shown = failureNotices(out.failed);
+      extra = [picked.note, out.failed.length ? `Not included: ${out.failed.map((f) => `the ${f.label} calendar (it ${whyFailed(f.kind)})`).join(', ')}. Tell the owner which is missing and why.` : ''].filter(Boolean).join(' ');
+    } else {
+      events = await fetchEvents(google, ...span, session);
+    }
     const lines = [];
     for (let i = 0; i < range.days; i++) {
       const from = dayStart(range.first, i);
@@ -212,10 +247,11 @@ export const calendarEventsTool = {
       // Each event once, under the day it starts (or the first day, if it started earlier).
       const today = events.filter((e) => (i === 0 ? e.start < to : e.start >= from && e.start < to));
       lines.push(`${dayName(from)}:`);
-      lines.push(...(today.length ? today.map((e) => eventLine(e, eventRef(session, e.id))) : ['- Nothing on the calendar.']));
+      lines.push(...(today.length ? today.map((e) => eventLine(e, eventRef(session, e.from?.id ?? e.id, e.from), labelled ? e.label : '')) : ['- Nothing on the calendar.']));
     }
     return {
-      result: `Events on the owner's main calendar (times are 24-hour, in ${timeZone()}; say them naturally; each ref is only for moving or removing that event, never say it). `
+      events: shown,
+      result: `${extra ? `${extra}\n` : ''}${labelled ? 'Each event ends with the calendar it is on in [square brackets]; say which is which. ' : ''}Events on the owner's main calendar (times are 24-hour, in ${timeZone()}; say them naturally; each ref is only for moving or removing that event, never say it). `
         + `${events.length} event${events.length === 1 ? '' : 's'} in all.\n${markCalendar(lines.join('\n'))}`,
       needsReply: true,
     };
@@ -266,7 +302,7 @@ export const freeTimeTool = {
   },
   needsApproval: false,
   lookup: 'calendar',
-  run: guarded('calendar', async (input, { google, now = Date.now }) => {
+  run: guarded('calendar', async (input, { google, agenda, now = Date.now }) => {
     const range = dayRange(input.start_date, input.end_date, MAX_FREE_DAYS);
     if (range.error) return { result: range.error, needsReply: true, isError: true };
     const fromTime = input.from_time == null || input.from_time === '' ? '09:00' : str(input.from_time).trim();
@@ -275,7 +311,20 @@ export const freeTimeTool = {
     const endOfDay = toTime === '24:00';
     if (!HHMM.test(fromTime) || (!endOfDay && !HHMM.test(toTime))) return { result: 'Times must be HH:MM, 24-hour, or null.', needsReply: true, isError: true };
     const min = Number.isInteger(input.min_minutes) && input.min_minutes > 0 ? Math.min(input.min_minutes, 24 * 60) : 30;
-    const events = await fetchEvents(google, dayStart(range.first), dayStart(range.first, range.days));
+    // Free means free on every calendar, not only this workspace's.
+    const span = [dayStart(range.first), dayStart(range.first, range.days)];
+    let events;
+    let missing = '';
+    let shown = [];
+    if (agenda) {
+      const out = await agenda.read(agenda.pick('all').sources, ...span);
+      if (!out.labels.length) return googleProblem(out.failed[0].error, 'calendar');
+      events = out.events;
+      shown = failureNotices(out.failed);
+      if (out.failed.length) missing = `These times may be incomplete: ${out.failed.map((f) => `the ${f.label} calendar ${whyFailed(f.kind)}`).join(', ')}. Tell the owner that, naming it.\n`;
+    } else {
+      events = await fetchEvents(google, ...span);
+    }
     const at = now();
     const lines = [];
     for (let i = 0; i < range.days; i++) {
@@ -291,7 +340,8 @@ export const freeTimeTool = {
         : `no free stretch of ${min} minutes or more`}.`);
     }
     return {
-      result: 'Free time on the owner\'s main calendar, worked out by Jarvis from their events (all-day events, events marked free and events they declined don\'t count as busy). '
+      events: shown,
+      result: missing + 'Free time across the owner\'s calendars, worked out by Jarvis from their events (all-day events, events marked free and events they declined don\'t count as busy). '
         + `Times are 24-hour, in ${timeZone()}. Give them exactly these times, said naturally; don't work out others yourself.\n${lines.join('\n')}`,
       needsReply: true,
     };

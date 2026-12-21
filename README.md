@@ -31,12 +31,24 @@ in Personal) and click **Connect a different account**. A project uses its own a
 workspace's, else the default. An account that is disconnected shows as not connected; it never switches to
 another one by itself.
 
-- Calendar, email and Drive follow the workspace you are in. Meeting heads-ups cover every connected account.
+- Email and Drive follow the workspace you are in.
 - Changing an account starts a fresh chat and cancels approval cards made under the old one.
 - Use **Reconnect** in Jarvis rather than Terminal when you change accounts.
 - Extra sign-ins are kept in `business-data/google/`, encrypted by `gws`, and never go into git.
 - If your Google Cloud app is in "Testing", add each new address as a test user. Google then asks you to sign
   in again after 7 days.
+
+### One agenda across your calendars
+
+With more than one account connected, "What's on today?" or "What's my week look like?" reads every calendar,
+in time order, with each event labelled. "What BODYiQ meetings do I have?" reads only BODYiQ's. "When am I
+free?", meeting heads-ups and the morning brief also cover them all. A shared invitation shows once when Google
+confirms it is the same event. If one calendar can't be read, you get the others and Jarvis says which is missing.
+
+- A new event goes on the current workspace's calendar unless you name another. The approval card shows which.
+- Another workspace's event details are used for that one answer. The chat history only records that a combined
+  agenda was shown, so ask again if you want to follow up.
+- Only each account's main calendar is read.
 
 To change the list of workspaces, edit `server/workspace-seed.js`.
 
