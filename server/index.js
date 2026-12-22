@@ -10,6 +10,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { PROJECT_DIR, DATA_DIR } from './config.js';
 import { createApp, readSettings } from './app.js';
+import { fakeLinearFetch } from './sources/linear/fake.js';
 import fs from 'node:fs';
 import { createFakeBrain } from './fake-brain.js';
 import { openFakeDeepgram } from './fake-ears.js';
@@ -101,6 +102,8 @@ try {
     // Keys pasted on the setup screen go into this project's .env (a copy of the old one is kept as .env.backup).
     envPath: envFile,
     googleDefaultDir,
+    // Test mode: a made-up Linear (server/sources/linear/fake.js), so no real key is ever sent.
+    linearFetch: fake ? fakeLinearFetch() : globalThis.fetch,
     // With the stand-in, signing in and asking who is signed in use it too, never the real gws.
     loadSettings: () => ({ ...readSettings(envFile), ...(standIn ? { gwsPath: fakeGwsPath() } : {}) }),
     setupChecks: fake ? 'fake' : 'real',

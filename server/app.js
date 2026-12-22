@@ -20,6 +20,8 @@ import { ENV_TEMPLATE } from './env-template.js';
 import { createListen, checkDeepgramKey, openDeepgram, FLUX_URL } from './listen.js';
 import { createMemoryStore, REDACTED } from './memory.js';
 import { findTool } from './tools/index.js';
+import { createSources } from './sources/index.js';
+import { createLinearAdapter } from './sources/linear/index.js';
 import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
 import { createGoogleProfiles } from './google-profiles.js';
@@ -155,6 +157,9 @@ export function createApp({
   googleDefaultDir = null,
   // Starting `gws auth login` (tests may watch it).
   googleSignInMs,
+  // Linear (server/sources/linear). server/index.js passes the real fetch; null (the default)
+  // reaches nothing, so a test can never call the real Linear.
+  linearFetch = null,
   // The Activity record (AC-35). server/index.js passes the one in data/; the default keeps it in
   // working memory, so tests never touch data/.
   activity = createActivity(),
@@ -191,7 +196,8 @@ export function createApp({
   setIdentity(alertSettings.get());
   let services = null;
   // Keys never reach the error log, whatever a service puts in its message.
-  const secrets = () => { const c = services?.config || {}; return [c.anthropicKey, c.elevenKey, c.fishKey, c.deepgramKey]; };
+  let sources = null;
+  const secrets = () => { const c = services?.config || {}; return [c.anthropicKey, c.elevenKey, c.fishKey, c.deepgramKey, ...(sources?.secrets() || [])]; };
   const logs = { ...rawLogs, error: (where, err) => rawLogs.error(where, redact(err?.stack || err, secrets())) };
   const fishPrefs = () => { const s = alertSettings.get(); return { voiceId: s.fishVoiceId, model: s.fishModel }; };
   const fishFingerprint = () => { const p = fishPrefs(); return `${p.voiceId}|${p.model}`; };
@@ -274,6 +280,9 @@ export function createApp({
     },
   });
   void accounts.identify('default');
+  // Connected sources (server/sources): each belongs to one workspace.
+  const linear = createLinearAdapter({ fetchImpl: linearFetch });
+  sources = createSources({ root: dataRoot, logs, adapters: [linear], now: clock.now });
   // Every calendar together (server/agenda.js). Email and Drive never go through this.
   const agenda = createAgenda({ accounts, workspaces, readerFor });
   /** Kept in a chat in place of a reply that used another workspace's calendar. */
@@ -487,7 +496,8 @@ export function createApp({
     const calendars = agenda.forScope(ws.scope.id).several()
       ? `\n\nCalendars they can ask about: ${workspaces.list().flatMap((w) => [`${w.id} (${w.name})`, ...w.projects.map((p) => `${w.id}/${p.id} (${p.name})`)]).join(', ')}. This window is ${ws.scope.id} (${ws.scope.label}).`
       : '';
-    return `${ws.business.contextForPrompt()}\n\n${ws.memory.factsForPrompt()}${shared}${calendars}`;
+    const connected = sources.promptFor(ws.scope.id);
+    return `${ws.business.contextForPrompt()}\n\n${ws.memory.factsForPrompt()}${shared}${calendars}${connected ? `\n\n${connected}` : ''}`;
   }
   /**
    * The workspace a request came from. The page names it, so a second window that switches
@@ -768,14 +778,21 @@ export function createApp({
         const already = convo.markerOf(replyId);
         if (!already || !what) convo.seal(replyId, marker([...combinedFrom], what));
       };
+      const sourceTools = sources.toolsFor(scope.id);
+      // Linear was read in this reply: nothing from it may be saved to memory.
+      let ticketsRead = false;
       const runTool = async (name, input) => {
         // Stopped: the rest of this reply's tool calls don't run (BUG-58).
         if (abort.signal.aborted) return { result: 'Stopped: The owner interrupted.', isError: true };
-        const tool = findTool(name);
+        const tool = findTool(name) || sourceTools.find((t) => t.definition.name === name);
         if (!tool) return { result: `There is no tool called ${name}.`, needsReply: true, isError: true };
         if (combinedFrom.size && COPIES.includes(name)) {
           return { result: 'Not done: another workspace’s calendar was read in this reply, and the app doesn’t copy that into notes, reminders or emails. Tell the owner: "Ask me that again as its own request."', needsReply: true, isError: true };
         }
+        if (ticketsRead && ['remember', 'update_memory'].includes(name)) {
+          return { result: 'Not saved: Linear was read in this reply, and ticket details are never copied into memory, because Linear keeps them up to date. If the owner asked you to remember something of their own, ask them to say it again as its own request.', needsReply: true, isError: true };
+        }
+        if (tool.lookup === 'linear') ticketsRead = true;
         if (tool.lookup) emit({ type: 'lookup', what: tool.lookup, quiet: !written.trim() });
         // Tools get the Google reader, a way to put up a card, and the Activity record to read:
         // never the writer, and never a way to approve.
@@ -795,6 +812,7 @@ export function createApp({
           // Only what was done in this workspace (older entries count as Personal).
           activity: { list: (o) => activity.list(o).filter((e) => (e.scope || DEFAULT_SCOPE) === scope.id) },
           business: { leads: ws.leads, website: ws.website },
+          linear: { client: linear.client, use: (work) => sources.use(scope.id, 'linear', work) },
         });
         if (abort.signal.aborted) { dropUnseen(); return { result: 'Stopped: The owner interrupted.', isError: true }; }
         for (const ev of out.events || []) emit(ev);
@@ -807,6 +825,7 @@ export function createApp({
         onText: (delta) => { written += delta; emit({ type: 'text', text: delta }); },
         facts: factsFor(ws),        // changes apply from the very next reply (AC-19)
         runTool,
+        extraTools: sourceTools.map((t) => t.definition),
       });
       let said = result.text;
       if (result.stopReason === 'tool_limit') {
@@ -1182,6 +1201,22 @@ export function createApp({
               dashboard.agendaChanged();
             }
             send(res, out.ok ? 200 : 409, { ...out, ...await accounts.view(scope.id) });
+            return;
+          }
+          // ---- Connected sources (server/sources). The key only ever comes in; it is never sent back.
+          case '/api/sources/status':
+          case '/api/sources/connect':
+          case '/api/sources/check':
+          case '/api/sources/disconnect': {
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { ok: false, kind: 'scope' }); return; }
+            const act = url.pathname.slice('/api/sources/'.length);
+            const type = String(body.type || '');
+            const out = act === 'connect' ? await sources.connect(scope.id, type, body.key)
+              : act === 'check' ? await sources.check(scope.id, type)
+                : act === 'disconnect' ? sources.disconnect(scope.id, type)
+                  : { ok: true };
+            send(res, out.ok ? 200 : 409, { ...out, source: sources.view(scope.id, type) });
             return;
           }
           case '/api/action': {

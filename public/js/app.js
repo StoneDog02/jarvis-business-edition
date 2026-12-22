@@ -15,6 +15,7 @@ import { createStatsEditor } from './stats-editor.js';
 import { createSettings } from './chat-mode.js';
 import { createUI } from './ui.js';
 import { createGoogleTab, googleStatus } from './google-tab.js';
+import { createSourcesTab } from './sources-tab.js';
 import { createConversation } from './conversation.js';
 import { chooseVoice, createMouth, voiceFor, wantsFlux } from './voice/index.js';
 import { createVoiceSettings } from './voice-settings.js';
@@ -178,6 +179,7 @@ const businessPage = createBusinessPage({
     createWebsiteTab(),
     createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
     createGoogleTab({ scope: getScope }),
+    createSourcesTab({ scope: getScope }),
     createPrivacyTab(),
   ],
 });

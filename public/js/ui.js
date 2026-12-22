@@ -24,7 +24,7 @@ export const NAMES = {
 };
 
 // The Thinking line while a Google look-up runs (design-notes.md, "Presence labels").
-export const LOOKUP_LABELS = { calendar: 'Checking your calendar', email: 'Searching your email', send: 'Sending your email', 'calendar-change': 'Updating your calendar' };
+export const LOOKUP_LABELS = { calendar: 'Checking your calendar', linear: 'Checking Linear', email: 'Searching your email', send: 'Sending your email', 'calendar-change': 'Updating your calendar' };
 
 // How long a finished card (Done, Cancelled) stays under the orb before it tidies itself away.
 // The transcript and the Activity page keep the result.

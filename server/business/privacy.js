@@ -1,7 +1,7 @@
 // Privacy (Feature 8): "Delete everything" wipes this business's data on this computer: memory,
 // past conversations, reminders, the Activity record, the About page, leads, quotes, website
 // reports and logs. It keeps only what Jarvis needs to keep working and protecting the owner:
-// the keys (.env files), the Google sign-ins (google/), the settings (quiet hours, brief time, spending limit) and this month's
+// the keys (.env files), the Google sign-ins (google/), connected sources such as Linear (sources/), the settings (quiet hours, brief time, spending limit) and this month's
 // spending total, so the limit still holds. It never touches anything in Google or on the website,
 // and never anything outside the data folder it is given.
 
@@ -13,6 +13,7 @@ import path from 'node:path';
 export function isKept(rel) {
   const p = rel.split(path.sep).join('/');
   return /\.env$/i.test(p) || p === '.gitignore' || p === 'google' || p.startsWith('google/') || p === 'test-mode/google' || p.startsWith('test-mode/google/')
+    || p === 'sources' || p.startsWith('sources/') || p === 'test-mode/sources' || p.startsWith('test-mode/sources/')
     || p === 'settings.json' || p === 'spend' || p.startsWith('spend/')
     || /^test-mode\/(settings\.json|spend(\/|$)|\.gitignore$)/.test(p);
 }

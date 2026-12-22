@@ -10,7 +10,7 @@ export const DELETES = [
   'Quotes and website reports',
   `${assistantName()}’s own logs`,
 ];
-export const KEEPS = 'Your keys, your Google sign-ins, your settings (like quiet hours and the spending limit) and this month’s spending total, so the limit keeps protecting you.';
+export const KEEPS = 'Your keys, your Google sign-ins, your connected sources (like Linear), your settings (like quiet hours and the spending limit) and this month’s spending total, so the limit keeps protecting you.';
 
 export function createPrivacyTab() {
   const st = { confirming: false, busy: false, msg: '' };
@@ -44,6 +44,7 @@ export function createPrivacyTab() {
         <ul class="privlist">
           <li><b>Claude (Anthropic)</b> writes ${assistantName()}’s answers. With each message it gets what you say or type, what ${assistantName()} remembers and your About page. To find and answer enquiries it gets each email’s sender, subject and preview, and the text of an enquiry you ask it to reply to. Documents you add to the About page go to it once, to write the draft.</li>
           <li><b>Google</b>: ${assistantName()} reads your calendar and email through your own Google sign-in. It only sends an email, changes your calendar or saves to Drive after you approve a card.</li>
+          <li><b>Linear</b> (only if you connect it): ${assistantName()} reads tickets with your own key, when a question needs them, and cannot change them. What it reads (titles, descriptions, comments and names) goes to Claude to answer you, and what ${assistantName()} says about them goes to your voice service.</li>
           <li><b>ElevenLabs</b> or <b>Fish Audio</b> (only the one you choose as your voice) gets the words ${assistantName()} speaks, to make the voice. <b>Deepgram</b> (only if you added its key) hears you while you talk to ${assistantName()}.</li>
           <li><b>Your website</b>: ${assistantName()} reads its public pages, like any visitor, and looks up its renewal date in the public domain register. It never changes the website or fills in its forms.</li>
         </ul>

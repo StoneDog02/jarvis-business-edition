@@ -64,6 +64,14 @@ confirms it is the same event. If one calendar can't be read, you get the others
 
 To change the list of workspaces, edit `server/workspace-seed.js`.
 
+## Linear (BODYiQ)
+
+BODYiQ can read your Linear tickets: "what should I work on next?", "what's blocking me?", "give me the context for BIQ 123". It is read only.
+
+Connect it on the BODYiQ Business page, **Connected Sources** tab, with a Linear personal API key (Linear: Settings, Account, Security & access). Allow **Read** only, limited to your BODYiQ team. The key is kept in `business-data/sources/`, readable by your Mac account only, not encrypted, and is never shown again. **Disconnect** removes it from this computer; delete the key in Linear to cancel it for good.
+
+A ticket counts as blocked only when Linear records it: an unfinished "blocked by" ticket, or a status or label named Blocked.
+
 ## The easy way: let Claude set it up for you
 
 1. Download `jarvis-business-edition-1.0.0.zip` from the **Releases** part of this page.

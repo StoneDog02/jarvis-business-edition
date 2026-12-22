@@ -67,7 +67,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
     ...extraTabs,
     { id: 'setup', label: 'Setup', render: renderSetup, load: loadSetup },
   ];
-  const tabsNow = () => ALL_TABS.filter((t) => !(t.businessOnly && context.kind === 'personal'));
+  const tabsNow = () => ALL_TABS.filter((t) => !(t.businessOnly && context.kind === 'personal') && (t.visible?.() ?? true));
 
   root.innerHTML = '';
   const sheet = document.createElement('div');
