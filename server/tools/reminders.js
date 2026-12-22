@@ -1,4 +1,4 @@
-// Reminder tools (Step 4a, AC-36 to AC-38): Claude sets, lists, changes and cancels Jarvis's own
+// Reminder tools (Step 4a, AC-36 to AC-38): Claude sets, lists, changes, finishes and cancels Jarvis's own
 // reminders. They stay on this computer, so they need no approval (AC-36).
 //
 // Claude passes the day and the clock time (or minutes from now); the exact moment is worked out in
@@ -6,9 +6,12 @@
 // Jarvis says the exact time and text back itself, in words from code (`say`): the brain adds them
 // to the spoken reply, so a wrong guess ("4pm tomorrow") is heard straight away (AC-37).
 //
-// ctx: { reminders (server/reminders.js store), now?: () => ms }
+// ctx: { reminders (server/reminders.js store), now?: () => ms, scope, labelOf }
+// resolve_reminder also takes { said (their message), alertKey (the alert on top), session, turn }.
 
-import { resolveWhen, setLine, changedLine, cancelledLine, reminderView, cleanText, whenLabel, shownText } from '../reminders.js';
+import { resolveWhen, setLine, changedLine, cancelledLine, reminderView, cleanText, whenLabel, shownText, speakable, dueTime } from '../reminders.js';
+import { findReminder, choiceLine } from '../reminder-match.js';
+import { visible } from '../dashboard.js';
 
 // Claude sends "" (or 0 minutes) for "not given": plain types keep the strict tool schemas under
 // Claude's limit of 16 nullable settings across all tools (a 400 error otherwise, on every message).
@@ -122,7 +125,8 @@ export const changeReminderTool = {
 export const cancelReminderTool = {
   definition: {
     name: 'cancel_reminder',
-    description: 'Cancel a reminder, for "cancel the Mum reminder". Find it first with list_reminders and pass its id. '
+    description: 'Cancel (delete) a reminder, for "cancel the Mum reminder". Never for one they say they have done: that is resolve_reminder. '
+      + 'Find it first with list_reminders and pass its id. '
       + 'Call it without saying anything first: Jarvis says which one it cancelled.',
     strict: true,
     input_schema: {
@@ -141,4 +145,47 @@ export const cancelReminderTool = {
   },
 };
 
-export const REMINDER_TOOLS = [setReminderTool, listRemindersTool, changeReminderTool, cancelReminderTool];
+export const resolveReminderTool = {
+  definition: {
+    name: 'resolve_reminder',
+    description: 'Mark a reminder done, for "I\'ve done the rent one", "I finished that reminder" or "mark the Brian reminder done"; or clear it '
+      + 'without saying it was done, for "dismiss the rent reminder". Jarvis works out which one from their words and only acts when it is '
+      + 'certain; otherwise you get the choices to ask them about, and you call this again with their answer. No need to list reminders first. '
+      + 'Call it without saying anything first: Jarvis says what it did.',
+    strict: true,
+    input_schema: {
+      type: 'object',
+      properties: {
+        reference: { type: 'string', description: 'Every word of theirs that says which one, copied from their message: "rent", "Brian", "call Mum", "Friday". "" for "that one" or "it".' },
+        outcome: { type: 'string', enum: ['done', 'dismissed'], description: '"done" when they did the task; "dismissed" only when they want it cleared without having done it.' },
+      },
+      required: ['reference', 'outcome'],
+      additionalProperties: false,
+    },
+  },
+  needsApproval: false,
+  run(input, { reminders, now = Date.now, scope = null, labelOf = () => '', said: heard = '', alertKey = '', session = null, turn = 0 }) {
+    const t = now();
+    const here = scope || 'personal';
+    const offered = session?.offeredReminders && session.offeredReminders.turn === turn - 1 ? session.offeredReminders.ids : [];
+    const outcome = input.outcome === 'dismissed' ? 'dismissed' : 'done';
+    const found = findReminder({
+      open: reminders.open(), canSee: (r) => visible(r.scope, here), said: heard, reference: input.reference,
+      topId: String(alertKey).startsWith('rem|') ? String(alertKey).slice(4) : null, offered, outcome, now: t, labelOf,
+    });
+    if (found.refused) return fail(`Nothing was changed. ${found.refused} Ask them which reminder they mean and whether they have done it.`);
+    if (found.none) return fail('Nothing was changed: no unresolved reminder here matches. Tell them so.');
+    if (found.elsewhere) return fail(`Nothing was changed: the reminder that matches belongs to ${labelOf(found.elsewhere.scope) || 'Personal'}. Tell them to switch to that workspace.`);
+    if (found.ask) {
+      if (session) session.offeredReminders = { ids: found.ask.map((r) => r.id), turn };
+      return { result: `Nothing was changed yet, because it isn't certain which they mean. Ask them which, naming these briefly:\n${found.ask.map((r) => choiceLine(r, labelOf(r.scope), whenLabel(dueTime(r), t))).join('\n')}`, needsReply: true };
+    }
+    const r = reminders.resolve(found.match.id, outcome === 'done' ? 'completed' : 'dismissed');
+    if (!r) return fail('That one has already gone.');
+    if (session) delete session.offeredReminders;
+    const line = outcome === 'done' ? `Nice one, I’ve marked “${shownText(r.text)}” as done.` : `OK, I’ve dismissed the reminder to ${speakable(r.text)}.`;
+    return { result: said(line), say: line, needsReply: false, events: [{ type: 'reminder', kind: r.state, reminder: reminderView(r, t) }] };
+  },
+};
+
+export const REMINDER_TOOLS = [setReminderTool, listRemindersTool, changeReminderTool, cancelReminderTool, resolveReminderTool];

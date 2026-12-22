@@ -25,7 +25,7 @@ import { createApprovals, approvalAnswer, APPROVAL_MS, TIMED_OUT_LINE, KINDS } f
 import { createActivity, activityRow } from './activity.js';
 import { notePeople, addressesIn } from './tools/people.js';
 import { eventRef } from './tools/google.js';
-import { createReminderStore, resolveWhen, reminderView, isOpen } from './reminders.js';
+import { createReminderStore, resolveWhen, reminderView, isOpen, isResolved } from './reminders.js';
 import { createAlerts, createSettingsStore, alertAnswer } from './alerts.js';
 import { createClock } from './test-clock.js';
 import { createSpendMeter, PAUSED_REPLY, CAP_LINE } from './spend.js';
@@ -653,6 +653,7 @@ export function createApp({
     const convo = pin(body.sessionId, scope);
     if (!convo) { send(res, 409, { error: 'scope' }); return; }
     const meta = convo.meta;
+    meta.turnNo = (meta.turnNo || 0) + 1;
     const ws = contextFor(scope.id);
     const { memory } = ws;
     // A plain yes or no as their very next message after "Forget this?": answered here, with no
@@ -742,6 +743,7 @@ export function createApp({
         const out = await tool.run(input, {
           store: memory, session: meta, newId: () => `p${++proposalNo}`, google: readerFor(scope.id, account.stamp),
           reminders, now: clock.now, scope: scope.id, labelOf: (id) => workspaces.label(id),
+          said: text, alertKey: body.alertKey || '', turn: meta.turnNo,
           agenda: agenda.forScope(scope.id), combined,
           propose: ({ target, ...draft }) => {
             // The card belongs to the calendar it changes: that account, its record and its name.
@@ -874,6 +876,7 @@ export function createApp({
       const out = alerts.act(key, said);
       emit({ type: 'alert', kind: 'acted', result: out });
       if (!out.ok) return 'That one has already gone.';
+      if (said === 'complete') return 'Nice one, marked as done.';
       return said === 'snooze' ? out.say : 'OK, dismissed.';
     });
   }
@@ -1106,7 +1109,7 @@ export function createApp({
             return;
           }
           case '/api/alerts/act': {
-            const act = ['dismiss', 'snooze', 'join', 'gotit'].includes(body.action) ? body.action : null;
+            const act = ['complete', 'dismiss', 'snooze', 'join', 'gotit'].includes(body.action) ? body.action : null;
             if (!act) { send(res, 400, { kind: 'bad' }); return; }
             const out = alerts.act(String(body.key || '').slice(0, 200), act);
             send(res, out.ok ? 200 : 409, out);
@@ -1147,10 +1150,29 @@ export function createApp({
             if (!r || !isOpen(r)) { send(res, 409, { kind: 'gone' }); return; }
             const text = String(body.text ?? '').trim();
             if (!text) { send(res, 400, { kind: 'no-text' }); return; }
-            const w = resolveWhen({ date: String(body.day || ''), time: String(body.time || '') }, clock.now());
-            if (w.error) { send(res, 400, { kind: w.code || 'bad' }); return; }
-            const out = reminders.change(r.id, { text, dueAt: w.at });
+            // New words only (the time left as it was, even one that has passed): it stays as it is.
+            const was = reminderView(r, clock.now());
+            let dueAt = null;
+            if (String(body.day || '') !== was.day || String(body.time || '') !== was.time) {
+              const w = resolveWhen({ date: String(body.day || ''), time: String(body.time || '') }, clock.now());
+              if (w.error) { send(res, 400, { kind: w.code || 'bad' }); return; }
+              dueAt = w.at;
+            }
+            const out = reminders.change(r.id, { text, dueAt });
             send(res, 200, { ok: true, reminder: reminderView(out, clock.now()) });
+            return;
+          }
+          case '/api/reminders/resolve':      // Done or Dismiss, for any unresolved one
+          case '/api/reminders/reopen': {     // their Undo
+            const id = String(body.id || '');
+            const how = ['completed', 'dismissed'].includes(body.how) ? body.how : null;
+            const out = url.pathname.endsWith('/reopen') ? reminders.reopen(id) : reminders.resolve(id, how);
+            send(res, out ? 200 : 409, out ? { ok: true, reminder: reminderView(out, clock.now()) } : { kind: 'gone' });
+            return;
+          }
+          case '/api/reminders/clear-history': {
+            const ids = Array.isArray(body.ids) ? body.ids.slice(0, 5000) : [];
+            send(res, 200, { ok: true, removed: reminders.clearHistory(ids) });
             return;
           }
           case '/api/reminders/delete':
@@ -1282,14 +1304,18 @@ export function createApp({
     }
   }
 
-  /** The Reminders page (AC-38): coming up, soonest first; earlier (dismissed or missed), newest first. */
+  /**
+   * The Reminders page (AC-38): coming up, soonest first; missed while closed; and the history
+   * (completed and dismissed, 90 days), most recently resolved first.
+   */
   function reminderLists() {
     const t = clock.now();
     const all = reminders.all();
     const view = (r) => ({ ...reminderView(r, t), context: workspaces.label(r.scope) });
     const coming = all.filter((r) => ['pending', 'snoozed', 'showing'].includes(r.state)).sort((a, b) => a.dueAt - b.dueAt);
-    const earlier = all.filter((r) => ['dismissed', 'missed'].includes(r.state)).sort((a, b) => b.dueAt - a.dueAt).slice(0, 30);
-    return { coming: coming.map(view), earlier: earlier.map(view) };
+    const missed = all.filter((r) => r.state === 'missed').sort((a, b) => a.dueAt - b.dueAt);
+    const history = all.filter(isResolved).sort((a, b) => (b.doneAt || b.dueAt) - (a.doneAt || a.dueAt));
+    return { coming: coming.map(view), missed: missed.map(view), history: history.map(view) };
   }
 
   // WebSocket upgrades: only /api/listen (natural listening), from Jarvis's own page.

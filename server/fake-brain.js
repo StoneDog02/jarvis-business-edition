@@ -211,6 +211,12 @@ async function useReminders(said, t, tool, speak) {
     await sayBack(await tool('set_reminder', { text, date: null, time: null, in_minutes: Number(mins) }));
     return true;
   }
+  if ((m = said.match(/\b(?:i(?:'|’)?ve (?:done|finished)|i finished|mark) (?:the |that |my )?(.*?)(?:(?:^| )(?:reminder|one))?(?: (?:as )?done)?[.!]?$/i))
+    || (m = said.match(/^(?:the )?(\w+) one[.!]?$/i))) {
+    const out = await tool('resolve_reminder', { reference: m[1], outcome: 'done' });
+    if (!out.say) await speak(String(out.result).startsWith('Nothing was changed yet') ? `Which one? ${String(out.result).split('\n').slice(1).join(' ')}` : toldToSay(out.result) || String(out.result));
+    return true;
+  }
   if (/\bwhat reminders\b|\bmy reminders\b|\bany reminders\b/.test(t)) {
     const out = await tool('list_reminders', {});
     const rows = String(out.result).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.replace(/^- r\d+: /, '').replace(/ \(.*\)$/, ''));

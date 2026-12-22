@@ -509,6 +509,8 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
 .alert.k-away .alhd{color:var(--amber)}
 .alfold{display:flex;flex-direction:column;gap:4px}
 .alrow{display:flex;align-items:center;gap:8px;min-width:0}
+.alaway .alrow{flex-wrap:wrap}
+.alaway .alrow .grow{flex-basis:10em}
 .alrow .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .alrow .num{color:var(--muted);min-width:5.5em}
 .alfold>.alrow{padding:6px 12px;border:1px solid var(--hline);background:var(--panel)}
@@ -519,6 +521,10 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
 
 /* ---------- Reminders page and Settings ---------- */
 .rrow .rtime{min-width:9em;color:var(--muted)}
+.rbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.rrow .ract{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.rrow.past .rtime,.rrow.past .grow,.rrow.past .tag{opacity:.65}
+.rclear{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;font-size:13.5px}
 .redit .rfields{gap:8px}
 .redit .rwhen{display:flex;gap:8px;flex-wrap:wrap}
 .redit input,.srow input,.srow select,.stest input{padding:6px 8px;border:1px solid rgba(79,216,255,.38);background:rgba(1,8,26,.75);color:var(--text);color-scheme:dark}

@@ -248,6 +248,10 @@ export const remindersApi = {
   change: (id, day, time, text) => call('/api/reminders/change', { id, day, time, text }),
   remove: (id) => call('/api/reminders/delete', { id }),
   undo: (id) => call('/api/reminders/undo', { id }),
+  resolve: (id, how) => call('/api/reminders/resolve', { id, how }),   // 'completed' | 'dismissed'
+  reopen: (id) => call('/api/reminders/reopen', { id }),
+  snooze: (id) => call('/api/alerts/act', { key: `rem|${id}`, action: 'snooze' }),
+  clearHistory: (ids) => call('/api/reminders/clear-history', { ids }),
 };
 export const settingsApi = {
   get: () => call('/api/settings/get'),

@@ -25,7 +25,7 @@ import { mergeEvents } from './agenda.js';
 import { fetchEvents, whyFailed, findEmails, IMPORTANT_QUERY, IMPORTANT_MAX, markCalendar, markEmail, oneLine, dayName, clock, sameDay } from './tools/google.js';
 import { DEFAULT_VOICE_PER_1K_CHARS, DEFAULT_LISTEN_PER_MINUTE } from './prices.js';
 import { warningSpoken, warningLine, monthKey } from './spend.js';
-import { writeJsonFile, reminderView, hhmm, alertLine, shownText, speakable, spokenTime, SNOOZE_MS, whenLabel } from './reminders.js';
+import { writeJsonFile, reminderView, hhmm, alertLine, shownText, speakable, spokenTime, SNOOZE_MS, whenLabel, stageOf } from './reminders.js';
 
 const MINUTE = 60 * 1000;
 export const AWAY_MS = 3 * MINUTE;           // no ask from the page for this long: Jarvis was closed
@@ -124,7 +124,10 @@ export function inQuietHours(ms, { quietFrom, quietTo } = DEFAULT_SETTINGS) {
 
 const norm = (text) => String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,!?;:"“”]+/g, ' ')
   .replace(/\bjarvis\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/ please$/, '').replace(/^(ok|okay) /, '');
-const DISMISS = /^(done|all done|i'm done with it|i've done it|i did it|did it|dismiss|dismiss it|dismiss that|dismissed|got it|thanks got it|thank you got it|clear it)$/;
+// "Done" means the task happened; "dismiss" only clears the alert. For meetings both just clear it.
+const DONE = /^(done|all done|i'm done with it|i've done it|i did it|did it)$/;
+const DONE_REMINDER = /^(i've done that|i have done (it|that)|i've finished (it|that)|i finished (it|that)|that's done|it's done|mark (it|that) (as )?done)$/;
+const DISMISS = /^(dismiss|dismiss it|dismiss that|dismissed|got it|thanks got it|thank you got it|clear it)$/;
 const SNOOZE = /^(snooze|snooze it|snooze that|snooze for 10( minutes)?|snooze for ten( minutes)?|remind me (again )?in (10|ten)( minutes| mins)?|remind me later|in (10|ten) minutes|later)$/;
 const BRIEF_PLAY = /^(yes|yeah|yep|sure|ok|okay|go ahead|go on|play it|play|play the brief|play my brief|hear it|hear brief|hear the brief|read it|tell me|yes please)$/;
 const BRIEF_SHOW = /^(just show it|show it|show me|show me it|just show me)$/;
@@ -134,14 +137,15 @@ const BRIEF_NO = /^(no|no thanks|no thank you|not now|dismiss|dismiss it|skip it
 export function alertAnswer(text, kind) {
   const t = norm(text);
   if (!t) return null;
-  if (kind === 'spend') return DISMISS.test(t) ? 'dismiss' : null;   // the 80% card has only OK
+  if (kind === 'spend') return DISMISS.test(t) || DONE.test(t) ? 'dismiss' : null;   // the 80% card has only OK
   if (kind === 'brief') {
     if (BRIEF_PLAY.test(t)) return 'play';
     if (BRIEF_SHOW.test(t)) return 'show';
     if (BRIEF_NO.test(t)) return 'dismiss';
     return null;
   }
-  if (DISMISS.test(t)) return 'dismiss';
+  if (kind === 'reminder' && (DONE.test(t) || DONE_REMINDER.test(t))) return 'complete';
+  if (DISMISS.test(t) || DONE.test(t)) return 'dismiss';
   if (SNOOZE.test(t)) return 'snooze';
   return null;
 }
@@ -284,6 +288,7 @@ const dayBounds = (ms) => { const d = new Date(ms); return [new Date(d.getFullYe
 
 const SNOOZE_BTN = ['Snooze 10 min', 'snooze'];
 const DISMISS_BTN = ['Dismiss', 'dismiss'];
+const DONE_BTN = ['Done', 'complete', true];
 
 /**
  * @param root       data folder, or null (working memory only: the tests)
@@ -443,7 +448,8 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     return {
       key: `rem|${r.id}`, kind: 'reminder', silent: !!rec.silent, quiet: !!rec.quiet,
       heading: tagged(`Reminder · ${hhmm(r.dueAt)}`, r.scope), title: shownText(r.text), lines: [],
-      buttons: [DISMISS_BTN, SNOOZE_BTN],
+      buttons: [DONE_BTN, SNOOZE_BTN, DISMISS_BTN],
+      stage: stageOf(r, t),
       notify: { title: `Reminder: ${shownText(r.text)}`, body: `${hhmm(r.dueAt)} · Click to open Jarvis` },
     };
   }
@@ -642,19 +648,18 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
   }
 
   /**
-   * A click (or a spoken answer) on an alert: 'dismiss' | 'snooze' | 'join' | 'gotit' (the away
-   * card) | 'show'. Returns { ok, key, state, line? } or { ok: false } when there is no such alert.
+   * A click (or a spoken answer) on an alert: 'complete' (reminders) | 'dismiss' | 'snooze' |
+   * 'join' | 'gotit' (the away card) | 'show'. Returns { ok, key, state, line? } or { ok: false } when there is no such alert.
    */
   function act(key, action) {
     const t = now();
     key = String(key || '');
     if (key === 'away' && action === 'gotit') {
-      // "Got it" dismisses everything listed (alerts.html 14).
+      // "Got it" closes the summary. Meeting heads-ups listed are over with; reminders stay
+      // unresolved (Overdue) until marked done or dismissed.
       for (const k of state.away?.keys || []) {
         const x = target(k);
-        if (!x) continue;
-        if (x.kind === 'reminder' && x.r.state === 'missed') reminders.update(x.r, { state: 'dismissed', doneAt: t });
-        else if (x.rec && x.rec.state === 'missed') x.rec.state = 'dismissed';
+        if (x?.rec && x.rec.state === 'missed') x.rec.state = 'dismissed';
       }
       state.away = null;
       persist();
@@ -665,13 +670,14 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     if (!x) return { ok: false };
     const live = x.kind === 'reminder' ? ['showing', 'missed', 'snoozed'].includes(x.r.state) || (x.r.state === 'pending' && x.r.dueAt <= t) : ['showing', 'open', 'missed', 'snoozed'].includes(x.rec.state);
     if (!live) return { ok: false, key, state: x.kind === 'reminder' ? x.r.state : x.rec.state };
-    if (action === 'dismiss' || action === 'join') {
-      if (x.kind === 'reminder') reminders.update(x.r, { state: 'dismissed', doneAt: t });
+    if (action === 'dismiss' || action === 'join' || (action === 'complete' && x.kind === 'reminder')) {
+      const done = action === 'complete' ? 'completed' : 'dismissed';
+      if (x.kind === 'reminder') reminders.resolve(x.r.id, done);
       else x.rec.state = 'dismissed';
       dropFromAway(key);
       persist();
-      log({ kind: x.kind, state: 'dismissed' });
-      return { ok: true, key, state: 'dismissed' };
+      log({ kind: x.kind, state: done });
+      return { ok: true, key, state: done };
     }
     if (action === 'snooze' && (x.kind === 'reminder' || x.kind === 'headsup')) {
       // A heads-up snoozed 10 minutes comes back no later than the meeting's start (alerts.html 10).

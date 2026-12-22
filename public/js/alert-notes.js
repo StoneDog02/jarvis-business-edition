@@ -37,8 +37,8 @@ export function headingText(view) {
 export const foldedText = (view) => [view.heading, view.title].filter(Boolean).join(' · ');
 
 /**
- * The one row standing for every alert under the top one: "3 more · 2 overdue". A reminder on screen
- * or missed while Jarvis was closed is overdue: its time has come and it hasn't been answered.
+ * The one row standing for every alert under the top one: "3 more · 2 overdue". A reminder is overdue
+ * 15 minutes after its time, or at once if it was missed while Jarvis was closed.
  */
 export function foldSummary(rest) {
   let total = 0, overdue = 0;
@@ -48,7 +48,7 @@ export function foldSummary(rest) {
       overdue += v.rows.filter((r) => r.key.startsWith('rem|')).length;
     } else {
       total += 1;
-      if (v.kind === 'reminder') overdue += 1;
+      if (v.kind === 'reminder' && v.stage !== 'due') overdue += 1;
     }
   }
   return [`${total} more`, ...(overdue ? [`${overdue} overdue`] : [])].join(' · ');
@@ -59,6 +59,8 @@ export function reminderNoteText(ev) {
   const r = ev.reminder || {};
   const when = String(r.when || '').replace(/^(Today|Tomorrow|Yesterday)\b/, (w) => w.toLowerCase());
   if (ev.kind === 'cancelled') return `Reminder cancelled · ${r.text}`;
+  if (ev.kind === 'completed') return `Reminder done · ${r.text}`;
+  if (ev.kind === 'dismissed') return `Reminder dismissed · ${r.text}`;
   return `${ev.kind === 'changed' ? 'Reminder changed' : 'Reminder set'} · ${r.text} · ${when}`;
 }
 

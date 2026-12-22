@@ -166,7 +166,11 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
       const row = el('div', 'alrow');
       row.append(el('span', 'num', r.time), el('span', 'grow', r.text));
       if (r.tag) row.appendChild(el('span', 'tag', r.tag));
-      if (r.snooze) row.appendChild(button('Snooze 10 min', 'btn xs', () => act(r.key, 'snooze')));
+      if (r.snooze) {   // a reminder
+        row.appendChild(button('Done', 'btn xs', () => act(r.key, 'complete')));
+        row.appendChild(button('Snooze 10 min', 'btn xs', () => act(r.key, 'snooze')));
+        row.appendChild(button('Dismiss', 'btn xs', () => act(r.key, 'dismiss')));
+      }
       list.appendChild(row);
     }
     return list;

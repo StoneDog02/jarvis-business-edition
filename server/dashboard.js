@@ -10,7 +10,7 @@
 import { fetchEvents } from './tools/google.js';
 import { mergeEvents } from './agenda.js';
 import { ownProfileId, DEFAULT_PROFILE, DEFAULT_OWNER } from './google-profiles.js';
-import { reminderView } from './reminders.js';
+import { reminderView, stageOf, dueTime, isOpen } from './reminders.js';
 
 export const CACHE_MS = 5 * 60 * 1000;
 export const RETRY_MS = 30 * 1000;      // a calendar that failed is tried again sooner
@@ -170,10 +170,10 @@ export function createDashboard({ accounts, workspaces, readerFor, reminders, ap
     }
 
     for (const r of reminders.all()) {
-      const due = r.state === 'snoozed' ? r.snoozeUntil : r.dueAt;
-      if (!(r.state === 'showing' || r.state === 'missed' || ((r.state === 'pending' || r.state === 'snoozed') && due <= t))) continue;
+      const stage = isOpen(r) ? stageOf(r, t) : null;
+      if (stage !== 'due' && stage !== 'overdue') continue;
       const scope = r.scope || DEFAULT_OWNER;
-      if (visible(scope, here, view)) add('reminder', scope, { id: `reminder|${r.id}`, ref: r.id, title: reminderView(r, t).text, detail: r.state === 'missed' ? 'Missed' : 'Due now', at: due });
+      if (visible(scope, here, view)) add('reminder', scope, { id: `reminder|${r.id}`, ref: r.id, title: reminderView(r, t).text, detail: stage === 'overdue' ? 'Overdue' : 'Due now', at: dueTime(r) });
     }
 
     const enquiries = [];

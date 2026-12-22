@@ -151,7 +151,16 @@ $('activityBtn').addEventListener('click', () => activityPage.open());
 
 // ---------------------------------------------------------------- reminders and alerts (Step 4a)
 // Alert cards sit above Home; the server decides what is due and words them (server/alerts.js).
-const remindersPage = createRemindersPage({ root: $('reminders'), api: remindersApi, onClose: () => { void dashboard.refresh(); } });
+/** A reminder changed (a click or their voice): every place that shows reminders reads again. */
+function remindersChanged() {
+  void remindersPage.refresh();
+  void dashboard.refresh();
+  void alertCards.refresh();
+}
+const remindersPage = createRemindersPage({
+  root: $('reminders'), api: remindersApi, onClose: () => { void dashboard.refresh(); },
+  onChange: () => { void dashboard.refresh(); void alertCards.refresh(); },
+});
 const leadsTab = createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) });
 // Business Edition: the Business page (About your business, Setup, and the business tabs).
 const businessPage = createBusinessPage({
@@ -194,8 +203,8 @@ async function autoWebsiteCheck() {
 $('remindersBtn').addEventListener('click', () => remindersPage.open());
 const alertCards = createAlertCards({
   notices: $('notices'),
-  // Dismissing or snoozing changes what needs attention.
-  api: { ...alertsApi, act: async (key, action) => { const out = await alertsApi.act(key, action); void dashboard.refresh(); return out; } }, controller: () => controller, settings, ui, stage,
+  // Done, Dismiss and Snooze change what needs attention, and the Reminders page.
+  api: { ...alertsApi, act: async (key, action) => { const out = await alertsApi.act(key, action); void dashboard.refresh(); void remindersPage.refresh(); return out; } }, controller: () => controller, settings, ui, stage,
   onSpend: (v) => showSpend(v), openSettings: () => settingsPage.open({ limit: true }),
 });
 setAlertTop(() => alertCards.topKey());
@@ -242,8 +251,11 @@ async function continueAnyway() {
   if (!out.error) ui.toast('OK. I’ll carry on until the month ends.');
 }
 onAlertEvent((ev) => {
-  if (ev.type === 'reminder') { ui.reminderNote(reminderNoteText(ev), ev.kind === 'cancelled' ? null : () => remindersPage.open()); remindersPage.refresh(); void dashboard.refresh(); }
-  else if (ev.type === 'alert') alertCards.fromReply(ev);
+  if (ev.type === 'reminder') { ui.reminderNote(reminderNoteText(ev), ev.kind === 'cancelled' ? null : () => remindersPage.open()); remindersChanged(); }
+  else if (ev.type === 'alert') {
+    alertCards.fromReply(ev);
+    if (ev.kind === 'acted') { void remindersPage.refresh(); void dashboard.refresh(); }   // answered by voice
+  }
 });
 
 // ---------------------------------------------------------------- memory (Step 2, AC-15 to AC-22)
@@ -300,8 +312,9 @@ async function onAttention(name, item) {
   }
   let out;
   if (name === 'done' || name === 'snooze') {
-    out = await alertsApi.act(`rem|${item.ref}`, name === 'done' ? 'dismiss' : 'snooze');
+    out = name === 'done' ? await remindersApi.resolve(item.ref, 'completed') : await alertsApi.act(`rem|${item.ref}`, 'snooze');
     void alertCards.refresh();
+    void remindersPage.refresh();
   } else if (name === 'not-enquiry') out = await bizPost('leads/dismiss', { id: item.ref });
   else if (name === 'dismiss-failed') out = await dashboardApi.dismissFailed(item.ref);
   await dashboard.refresh();

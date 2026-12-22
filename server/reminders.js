@@ -12,7 +12,11 @@
 // A reminder's state:
 //   pending    waiting for its time            showing    its alert card is on screen
 //   snoozed    comes back at snoozeUntil       missed     came due while Jarvis was closed
-//   dismissed  done; never shown again         deleted    removed (Undo brings it back)
+//   completed  they said it's done             dismissed  cleared without saying it was done
+//   deleted    removed (Undo brings it back)
+//
+// completed and dismissed are "resolved": kept as history for 90 days. One is never turned into the
+// other. What the screen calls Upcoming / Due / Overdue is worked out from the time (stageOf).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +31,7 @@ export const MAX_AHEAD_DAYS = 366;        // a reminder can be set up to a year 
 export const MAX_IN_MINUTES = 7 * 24 * 60; // "in N minutes": up to a week
 export const TEXT_MAX = 200;
 export const SNOOZE_MS = 10 * MINUTE;      // AC-43: "Snooze 10 min"
+export const DUE_FOR_MS = 15 * MINUTE;     // "Due" this long after its time, then "Overdue"
 
 // ---------------------------------------------------------------- the moment (Mac's time zone)
 
@@ -178,7 +183,23 @@ export function writeJsonFile(root, file, data, logs, where) {
 
 const OPEN = new Set(['pending', 'showing', 'snoozed', 'missed']);
 export const isOpen = (r) => OPEN.has(r.state);
-const KEEP_DONE_MS = 14 * DAY_MS;     // dismissed reminders stay under "Earlier" for two weeks
+export const isResolved = (r) => r.state === 'completed' || r.state === 'dismissed';
+/** When it is (or was last) due: a snoozed one counts from when it comes back. */
+export const dueTime = (r) => r.snoozeUntil || r.dueAt;
+
+/**
+ * 'upcoming' | 'due' | 'overdue' for an unresolved reminder; otherwise its state. One that came due
+ * while Jarvis was closed ("missed") is overdue.
+ */
+export function stageOf(r, now = Date.now()) {
+  if (!isOpen(r)) return r.state;
+  if (r.state === 'missed') return 'overdue';
+  const due = dueTime(r);
+  if (due > now) return 'upcoming';
+  return now - due < DUE_FOR_MS ? 'due' : 'overdue';
+}
+
+const KEEP_DONE_MS = 90 * DAY_MS;     // completed and dismissed reminders stay as history this long
 const KEEP_DELETED_MS = DAY_MS;       // deleted ones a day (long enough for Undo)
 
 /**
@@ -202,11 +223,15 @@ export function createReminderStore({ root = null, now = Date.now, logs = null }
         if (err.code !== 'ENOENT') logs?.error('reminders', `reminders.json could not be read (${err.code || 'not JSON'})`);
       }
     }
-    // Tidy: old done and deleted ones go.
-    const t = now();
-    list = list.filter((r) => !(r.state === 'dismissed' && t - (r.doneAt || r.dueAt) > KEEP_DONE_MS) && !(r.state === 'deleted' && t - (r.deletedAt || 0) > KEEP_DELETED_MS));
+    tidy();
     for (const r of list) { const n = Number(String(r.id).slice(1)); if (n >= nextNo) nextNo = n + 1; }
     return list;
+  }
+
+  /** Old history and old deleted ones go. */
+  function tidy() {
+    const t = now();
+    list = list.filter((r) => !(isResolved(r) && t - (r.doneAt || r.dueAt) > KEEP_DONE_MS) && !(r.state === 'deleted' && t - (r.deletedAt || 0) > KEEP_DELETED_MS));
   }
 
   const save = () => writeJsonFile(root, file, { nextNo, reminders: list }, logs, 'reminders');
@@ -216,7 +241,7 @@ export function createReminderStore({ root = null, now = Date.now, logs = null }
   return {
     /** Delete everything (Privacy page): forget what is loaded; the files are already gone. */
     reset() { list = null; nextNo = 1; },
-    all: () => load().filter((r) => r.state !== 'deleted'),
+    all: () => { load(); tidy(); return list.filter((r) => r.state !== 'deleted'); },
     open: () => load().filter(isOpen).sort((a, b) => a.dueAt - b.dueAt),
     get: find,
     /** `scope`: the workspace or project it was set in. Reminders are shared; this only labels them. */
@@ -253,6 +278,38 @@ export function createReminderStore({ root = null, now = Date.now, logs = null }
       save();
       return r;
     },
+    /** Done (`completed`) or cleared (`dismissed`). Only an unresolved one. */
+    resolve(id, how) {
+      const r = find(id);
+      if (!r || !isOpen(r) || !['completed', 'dismissed'].includes(how)) return null;
+      r.resolvedFrom = r.state;
+      r.state = how;
+      r.doneAt = now();
+      save();
+      return r;
+    },
+    /** Undo for Done and Dismiss: unresolved again, without chiming again. */
+    reopen(id) {
+      const r = find(id);
+      if (!r || !isResolved(r)) return null;
+      const t = now();
+      let state = r.resolvedFrom || (dueTime(r) <= t ? 'missed' : 'pending');
+      // It had come due before the alert engine showed it: put it on screen quietly.
+      if ((state === 'pending' || state === 'snoozed') && dueTime(r) <= t) { state = 'showing'; r.shownAt = t; r.silent = true; }
+      r.state = state;
+      delete r.resolvedFrom; delete r.doneAt;
+      save();
+      return r;
+    },
+    /** Remove finished ones for good. Unresolved reminders are never touched. Returns how many. */
+    clearHistory(ids) {
+      const wanted = new Set((ids || []).map(String));
+      load();
+      const before = list.length;
+      list = list.filter((r) => !(wanted.has(r.id) && isResolved(r)));
+      if (list.length !== before) save();
+      return before - list.length;
+    },
     /** For the alert engine (server/alerts.js): change fields, then save. */
     update(r, fields) { Object.assign(r, fields); save(); return r; },
     save,
@@ -266,5 +323,7 @@ export function reminderView(r, now = Date.now()) {
     day: ymd(new Date(r.dueAt)), time: hhmm(r.dueAt),
     ...(r.scope ? { scope: r.scope } : {}),
     ...(r.state === 'snoozed' ? { snoozeUntil: r.snoozeUntil } : {}),
+    stage: stageOf(r, now),
+    ...(isResolved(r) ? { doneAt: r.doneAt || r.dueAt } : {}),
   };
 }
