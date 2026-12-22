@@ -6,6 +6,7 @@
 // live elsewhere for now. In test mode only, a "Test clock" section moves Jarvis's "now" to try the
 // brief and reminders, and "Test spend" pretends an amount was spent.
 
+import { assistantName } from './identity.js';
 import { pageHead } from './page-frame.js';
 import { notificationStatus } from './alert-notes.js';
 import { askNotifications } from './alerts.js';
@@ -82,7 +83,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     const list = el('div', 'mlist');
 
     const brief = timeInput(s.briefTime, 'Morning brief time');
-    const b = row('Morning brief', 'Offered once a day, at this time or the first time you open Jarvis after it.', brief);
+    const b = row('Morning brief', `Offered once a day, at this time or the first time you open ${assistantName()} after it.`, brief);
     brief.addEventListener('change', () => { if (brief.value) save({ briefTime: brief.value }, b.saved); });
 
     const mins = el('select'); mins.setAttribute('aria-label', 'Meeting heads-up');
@@ -100,12 +101,39 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     const box = el('span', 'snotify');
     box.appendChild(el('b', st.word === 'Allowed' ? 'ok' : st.word === 'Not allowed' ? 'warn' : '', st.word));
     if (st.canAsk) box.appendChild(button('Allow', 'btn xs', async () => { await askNotifications(); render(data); }));
-    const n = row('Browser notifications', 'So alerts reach you when the Jarvis tab isn’t in front.', box);
+    const n = row('Browser notifications', `So alerts reach you when the ${assistantName()} tab isn’t in front.`, box);
     list.append(b.r, h.r, q.r, n.r);
     if (st.help) list.appendChild(el('div', 'mrow small amberline', st.help));
     content.appendChild(list);
 
+    content.appendChild(identity(s));
+
     if (data.testMode) content.appendChild(testClock(data));
+  }
+
+  /** The assistant's name. The window reloads after saving, so every label shows the new one. */
+  function identity(s) {
+    const wrap = el('section');
+    wrap.id = 'setAssistant';
+    wrap.appendChild(el('h2', 'mgroup', 'Assistant'));
+    const list = el('div', 'mlist');
+    const name = el('input'); name.type = 'text'; name.maxLength = 24; name.value = s.assistantName; name.setAttribute('aria-label', 'Assistant name');
+    const full = el('input'); full.type = 'text'; full.maxLength = 80; full.value = s.assistantFullName; full.setAttribute('aria-label', 'Full name (optional)');
+    const n = row('Name', 'Shown in the window and used in conversation. Letters and numbers, up to 24.', name);
+    const f = row('Full name (optional)', 'What the name stands for. Leave empty for none.', full);
+    const save = el('div', 'mrow');
+    const note = el('span', 'small dim', 'Saving reloads the window, which ends the conversation in progress.');
+    note.setAttribute('role', 'status');
+    save.append(el('div', 'grow'), note, button('Save name', 'btn xs', async () => {
+      const out = await api.set({ assistantName: name.value, assistantFullName: full.value });
+      if (!out.error) { location.reload(); return; }
+      note.textContent = out.field === 'assistantName' ? 'Use letters and numbers, up to 24, with at least one letter.'
+        : out.field === 'assistantFullName' ? 'Use plain letters, numbers and punctuation, up to 80.' : 'Couldn’t save';
+      note.classList.add('err');
+    }));
+    list.append(n.r, f.r, save);
+    wrap.appendChild(list);
+    return wrap;
   }
 
   /** Spending this month (settings.html, AC-44 to AC-48). The numbers are the server's estimate. */
@@ -130,7 +158,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     const line = el('div', 'sline small');
     line.append(el('span', '', `${v.percent}% used`), el('span', 'dim', `Warning at 80% (${money(v.warnAt)})`), el('span', 'dim', `Resets on ${v.resetsOn}`));
     box.appendChild(line);
-    box.appendChild(el('div', 'meta', `Claude (Jarvis’s brain): ${money(v.claude)} · Voice (speaking and listening): ${money(v.voice)}`));
+    box.appendChild(el('div', 'meta', `Claude (${assistantName()}’s brain): ${money(v.claude)} · Voice (speaking and listening): ${money(v.voice)}`));
     if (v.state === 'paused') box.appendChild(el('div', 'small amberline', 'Monthly limit reached. Paid requests are paused; reminders, Memory and Activity still work.'));
     if (v.overrideAt) box.appendChild(el('div', 'small amberline', overrideText(v.overrideAt)));
     if (editLimit) box.appendChild(limitEditor(v));
@@ -163,7 +191,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     const net = el('div', 'mrow');
     const netBox = el('div', 'grow');
     netBox.appendChild(el('div', 'sname', 'Extra safety net'));
-    netBox.appendChild(el('div', 'meta', 'These are Jarvis’s own estimates. Also set a hard monthly limit in the Anthropic Console in case they’re wrong.'));
+    netBox.appendChild(el('div', 'meta', `These are ${assistantName()}’s own estimates. Also set a hard monthly limit in the Anthropic Console in case they’re wrong.`));
     if (showHow) {
       const ol = el('ol', 'small');
       for (const step of CONSOLE_STEPS) ol.appendChild(el('li', '', step));
@@ -222,8 +250,8 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     const list = el('div', 'mlist');
     const shown = new Date(data.now);
     const line = el('div', 'mrow');
-    line.appendChild(el('span', 'grow', `Jarvis’s clock: ${shown.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${data.offsetMs ? ' (moved)' : ' (real time)'}`));
-    const pick = el('input'); pick.type = 'datetime-local'; pick.setAttribute('aria-label', 'Set Jarvis’s clock to');
+    line.appendChild(el('span', 'grow', `${assistantName()}’s clock: ${shown.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${data.offsetMs ? ' (moved)' : ' (real time)'}`));
+    const pick = el('input'); pick.type = 'datetime-local'; pick.setAttribute('aria-label', `Set ${assistantName()}’s clock to`);
     const set = async (change) => { await api.clock(change); onChange(); await refresh(); };
     line.append(pick, button('Set', 'btn xs', () => { if (pick.value) set({ at: new Date(pick.value).getTime() }); }),
       button('+10 min', 'btn xs', () => set({ addMs: 10 * 60 * 1000 })), button('+1 hour', 'btn xs', () => set({ addMs: 60 * 60 * 1000 })),

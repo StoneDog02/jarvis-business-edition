@@ -8,16 +8,17 @@
 //   - After Jarvis has asked, their very next message chooses among the ones it offered.
 
 import { dueTime, stageOf, shownText, hhmm } from './reminders.js';
+import { withoutName } from '../public/js/identity.js';
 
 // Words that don't say which reminder.
 const FILLER = new Set(('i ive im me my you we the a an that this it its one ones reminder reminders thing task '
   + 'done did do finished finish completed complete mark marked tick ticked check checked off dismiss dismissed clear cleared '
-  + 'have has had is was are be been to for of on in at about with as from and please jarvis ok okay hey yes yeah yep correct '
+  + 'have has had is was are be been to for of on in at about with as from and please ok okay hey yes yeah yep correct '
   + 'right just now already all so also then well oh can could would will s ve m').split(' '));
 const NEGATED = /\b(not|haven't|hasn't|didn't|isn't|wasn't|never|can't|couldn't|won't|don't)\b/;
 
 const clean = (text) => String(text || '').toLowerCase().replace(/[’‘]/g, "'");
-const tokens = (text) => clean(text).replace(/'s\b/g, '').replace(/'/g, '').match(/\d+(?::\d+)?|[\p{L}]+/gu) || [];
+const tokens = (text) => withoutName(clean(text)).replace(/'s\b/g, '').replace(/'/g, '').match(/\d+(?::\d+)?|[\p{L}]+/gu) || [];
 export const contentWords = (text) => [...new Set(tokens(text).filter((w) => !FILLER.has(w)))];
 
 /** "call" fits "calling", "invoice" fits "invoices"; short words must be the same. */

@@ -101,7 +101,7 @@ export function googleProblem(err, what) {
   }
   if (kind === 'google-permission') {
     return {
-      result: `Google hasn't given Jarvis permission for this. Tell the owner exactly this: "Google hasn't given me permission to use ${yours} for that. The notice on screen shows how to fix it." Don't try Google again in this reply.`,
+      result: `Google hasn't given the app permission for this. Tell the owner exactly this: "Google hasn't given me permission to use ${yours} for that. The notice on screen shows how to fix it." Don't try Google again in this reply.`,
       needsReply: true, isError: true, events: [{ type: 'google', kind: 'permission' }],
     };
   }
@@ -283,7 +283,7 @@ export const freeTimeTool = {
   definition: {
     name: 'free_time',
     description: 'Find when the owner is free on their main Google Calendar, for questions like "when am I free on Thursday afternoon?" '
-      + 'or "have I got an hour tomorrow?". Jarvis works the free times out from their events; give them exactly the times it returns '
+      + 'or "have I got an hour tomorrow?". The app works the free times out from their events; give them exactly the times it returns '
       + 'and never work out free times yourself. Morning is 09:00 to 12:00, afternoon 12:00 to 17:00, evening 17:00 to 21:00; '
       + 'with no part of the day given, use null for both times. Call it straight away, without saying anything first.',
     strict: true,
@@ -341,7 +341,7 @@ export const freeTimeTool = {
     }
     return {
       events: shown,
-      result: missing + 'Free time across the owner\'s calendars, worked out by Jarvis from their events (all-day events, events marked free and events they declined don\'t count as busy). '
+      result: missing + 'Free time across the owner\'s calendars, worked out by the app from their events (all-day events, events marked free and events they declined don\'t count as busy). '
         + `Times are 24-hour, in ${timeZone()}. Give them exactly these times, said naturally; don't work out others yourself.\n${lines.join('\n')}`,
       needsReply: true,
     };

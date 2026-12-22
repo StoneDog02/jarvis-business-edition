@@ -2,6 +2,7 @@
 // Jarvis never submits a form, logs in, or changes anything on the site. Pages are capped in
 // size and number, and every request has a time limit.
 
+import { assistantName } from '../../public/js/identity.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -202,8 +203,8 @@ export async function readWebsite(site, { fetchImpl = globalThis.fetch, maxPages
   }
   if (pages.reduce((n, p) => n + p.text.length, 0) < THIN_TEXT) {
     problems.push(findChrome() || !render
-      ? 'Your website only shows a few words to Jarvis, so this draft is thin. Add a document with your services and prices, or type them in below.'
-      : 'Your website only shows its words after it opens in a browser, and Chrome isn’t installed here, so Jarvis could read very little. Add a document with your services and prices, or type them in below.');
+      ? `Your website only shows a few words to ${assistantName()}, so this draft is thin. Add a document with your services and prices, or type them in below.`
+      : `Your website only shows its words after it opens in a browser, and Chrome isn’t installed here, so ${assistantName()} could read very little. Add a document with your services and prices, or type them in below.`);
   }
   // Keep the total within what Claude is sent.
   let total = 0;

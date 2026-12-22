@@ -3,6 +3,7 @@
 // the very next reply. Opened from "Memory" in the controls bar; Esc or Close goes back.
 // Wording comes from docs/design-notes.md (Memory) and the wireframe.
 
+import { assistantName } from './identity.js';
 import { pageHead, contextName } from './page-frame.js';
 import { dayLabel, BLOCKED_MEMORY_TEXT } from './memory-notes.js';
 
@@ -70,7 +71,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'memTitle');
   const frame = pageHead({ title: 'Memory', titleId: 'memTitle', onClose: () => close() });
-  const lead = el('p', 'lead', 'What Jarvis remembers about you. Stored only on this Mac.');
+  const lead = el('p', 'lead', `What ${assistantName()} remembers about you. Stored only on this Mac.`);
   const search = el('input', 'msearch');
   search.type = 'search'; search.placeholder = 'Search memory…'; search.setAttribute('aria-label', 'Search memory');
   search.addEventListener('input', () => {
@@ -317,7 +318,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
       if (t.role === 'user') { const y = el('div', 'you'); y.appendChild(el('span', 't', t.text)); tx.appendChild(y); }
       else {
         const j = el('div', 'jv');
-        j.append(el('div', 'who mono', 'Jarvis'), el('span', 't', t.text));
+        j.append(el('div', 'who mono', `${assistantName()}`), el('span', 't', t.text));
         if (t.interrupted) j.appendChild(el('span', 'tag', 'Interrupted'));
         tx.appendChild(j);
       }
@@ -328,7 +329,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
   async function confirmDeleteConversation(c) {
     const full = c.turns ? c : await api.conversation(c.id);
     const learned = full.learned || 0;
-    const body = el('div', 'dim', `“${c.title}” from ${dayLabel(c.startedAt)} will be removed from this Mac and Jarvis won’t use it again. Things Jarvis learned from it stay in memory unless you delete them too.`);
+    const body = el('div', 'dim', `“${c.title}” from ${dayLabel(c.startedAt)} will be removed from this Mac and ${assistantName()} won’t use it again. Things ${assistantName()} learned from it stay in memory unless you delete them too.`);
     let box = null;
     const extra = [];
     if (learned) {
@@ -353,12 +354,12 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     label.append('Type ', el('b', '', 'delete'), ' to confirm');
     const input = el('input', 'mfield');
     input.setAttribute('aria-label', 'Type delete to confirm');
-    const d = showDialog('Delete everything Jarvis remembers?', [body, label, input], 'Delete everything', async () => {
+    const d = showDialog(`Delete everything ${assistantName()} remembers?`, [body, label, input], 'Delete everything', async () => {
       const out = await api.deleteAll();
       if (out.error) { failed(out.error); return; }
       search.value = ''; query = ''; viewing = null; tab = 'facts';
       await refresh();
-      toast('All memory deleted. Jarvis is starting fresh.');
+      toast(`All memory deleted. ${assistantName()} is starting fresh.`);
       search.focus();
     });
     d.confirm.disabled = true;

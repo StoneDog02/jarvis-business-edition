@@ -1,5 +1,7 @@
 // Text helpers for speaking replies. Pure functions: tested in Node (tests/speech-text.test.js).
 
+import { withoutName } from './identity.js';
+
 /**
  * Make text safe to read aloud (AC-5): no markdown, bullets, symbols, links or code.
  * Claude is asked not to write these; this is the safety net.
@@ -171,10 +173,10 @@ const WRAP_UP = [
 ];
 const WRAP_UP_TAIL = new RegExp(`^(?:\\s*(?:${[...WRAP_UP].sort((x, y) => y.length - x.length).join('|')})\\b)*\\s*$`);
 
-/** True when the owner is closing the conversation ("that's all", "thanks Jarvis, that's it", "bye"). AC-2 */
+/** True when the owner is closing the conversation ("that's all", "thanks Atlas, that's it", "bye"). AC-2 */
 export function isEndPhrase(text) {
-  // His calling Jarvis by name ("thanks Jarvis, that's all") doesn't change the meaning.
-  const t = normalise(text).replace(/\bjarvis\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // Their calling the assistant by name ("thanks Atlas, that's all") doesn't change the meaning.
+  const t = withoutName(normalise(text)).replace(/\s+/g, ' ').trim();
   if (!t || t.split(' ').length > 10) return false;
   return END_PHRASES.some((re) => {
     const m = re.exec(t);

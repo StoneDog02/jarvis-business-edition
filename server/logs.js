@@ -6,6 +6,7 @@
 // older .old copy) and a fresh file is started. So each log uses at most about twice the cap,
 // and the most recent history is always kept.
 
+import { assistantName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
@@ -17,7 +18,7 @@ import { DATA_DIR } from './config.js';
 export function ensurePrivateDir(root) {
   fs.mkdirSync(root, { recursive: true });
   const ignore = path.join(root, '.gitignore');
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# Jarvis keeps this business\'s data here, on this computer only. Never in git.\n*\n');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, `# ${assistantName()} keeps this business's data here, on this computer only. Never in git.\n*\n`);
 }
 
 export const MAX_LOG_BYTES = 1024 * 1024; // 1 MB per file: years of normal use, still easy to open.
@@ -36,7 +37,7 @@ function rotateIfFull(filePath, maxBytes) {
   } catch (err) {
     // If the old copy can't be replaced, keep writing to the current file rather than losing
     // new entries; the file just grows past the cap until the problem is fixed.
-    console.warn(`(Jarvis couldn't start a fresh log file, so it will keep adding to ${path.basename(filePath)}: ${err.message})`);
+    console.warn(`(${assistantName()} couldn't start a fresh log file, so it will keep adding to ${path.basename(filePath)}: ${err.message})`);
   }
 }
 
@@ -54,7 +55,7 @@ export function createLogs(
       fs.appendFileSync(filePath, line + '\n');
     } catch (err) {
       // Logging must never break a conversation; say so on the Terminal instead.
-      console.warn(`(Jarvis couldn't write to its log file: ${err.message})`);
+      console.warn(`(${assistantName()} couldn't write to its log file: ${err.message})`);
     }
   }
   return {

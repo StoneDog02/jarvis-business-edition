@@ -3,6 +3,7 @@
 // appears once one is due; Edit and Delete as before; old ones stay 90 days and can be cleared.
 // Stored only on this Mac (data/reminders/). Esc or Close goes back. The same works by voice.
 
+import { assistantName } from './identity.js';
 import { pageHead, contextName } from './page-frame.js';
 import { TABS, remindersOn } from './reminder-lists.js';
 
@@ -14,7 +15,7 @@ export const CHANGE_ERRORS = {
   bad: 'Pick a day and a time.',
   gone: 'That reminder has already gone.',
 };
-export const changeError = (kind) => CHANGE_ERRORS[kind] || 'Jarvis didn’t answer. Try again in a moment.';
+export const changeError = (kind) => CHANGE_ERRORS[kind] || `${assistantName()} didn’t answer. Try again in a moment.`;
 const TAGS = { completed: 'Completed', dismissed: 'Dismissed' };
 const EMPTY = { active: 'Nothing to do', overdue: 'Nothing overdue', completed: 'Nothing completed yet', all: 'No reminders' };
 

@@ -86,8 +86,8 @@ async function useMemory(said, t, facts, tool, speak) {
   }
   if (/\bwhat did we\b|\blast week\b|\bdid we (?:talk|decide|say)\b/.test(t)) {
     const out = await tool('search_past_conversations', { query: said, after: null, before: null });
-    const hit = String(out.result).split('\n').find((l) => l.startsWith('Jarvis: ') || l.startsWith('The owner: '));
-    await speak(hit ? `From our earlier conversation: ${hit.replace(/^(Jarvis|The owner): /, '')}` : "I don't have anything about that, so we may not have talked about it here.");
+    const hit = String(out.result).split('\n').find((l) => l.startsWith('The app: ') || l.startsWith('The owner: '));
+    await speak(hit ? `From our earlier conversation: ${hit.replace(/^(The app|The owner): /, '')}` : "I don't have anything about that, so we may not have talked about it here.");
     return true;
   }
   if ((m = said.match(/^what(?:'s| is) my (.+?)\??$/i))) {

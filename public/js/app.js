@@ -1,5 +1,6 @@
 // Jarvis main window: wires the orb, the screen, the voice layer and the conversation.
 
+import { assistantName } from './identity.js';
 import { HudEngine } from './orb.js';
 import { shownStats, loadStats } from './hud-stats.js';
 import { createStage } from './stage.js';
@@ -136,7 +137,7 @@ ui.onActionButton(async (actionId, decision) => {
   if (out.error) {
     if (out.action) ui.actionCard(out.action);       // it had already been answered, or timed out
     // No answer from Jarvis's helper: it may or may not have run, so don't guess. Activity will show it.
-    else ui.toast('Jarvis didn’t answer, so I can’t tell yet whether that went through. The Activity page will show it.');
+    else ui.toast(`${assistantName()} didn’t answer, so I can’t tell yet whether that went through. The Activity page will show it.`);
     return;
   }
   showCard(out.action);
@@ -246,7 +247,7 @@ function showSpend(v) {
 async function continueAnyway() {
   const out = await spendApi.continue();
   ui.clearBanner('spend-confirm');
-  if (out.error && !out.spend) { ui.toast('Jarvis didn’t answer. Try again in a moment.'); return; }
+  if (out.error && !out.spend) { ui.toast(`${assistantName()} didn’t answer. Try again in a moment.`); return; }
   showSpend(out.spend);
   if (!out.error) ui.toast('OK. I’ll carry on until the month ends.');
 }
@@ -279,14 +280,14 @@ const MAIL_PROBLEMS = {
   'google-login': 'I couldn’t check your mail: the Google sign-in has expired. Reconnect it in Workspace, then Google.',
   'google-permission': 'I couldn’t check your mail: Google hasn’t given permission to read it. Reconnect and tick every box.',
   'google-missing': 'I couldn’t check your mail: Google isn’t set up yet.',
-  server: 'Jarvis didn’t answer. Try again in a moment.',
+  server: `${assistantName()} didn’t answer. Try again in a moment.`,
   other: 'I couldn’t check your mail just now. Try again in a minute.',
 };
 
 /** Why switching workspace must wait: a card here would be left behind, unanswerable. */
 function switchBlocked() {
   const card = $('actionCard');
-  return !card.hidden && ['waiting', 'running'].includes(card.dataset.state) ? 'Answer the approval in Jarvis’s panel first: switching would leave it behind.' : '';
+  return !card.hidden && ['waiting', 'running'].includes(card.dataset.state) ? `Answer the approval in ${assistantName()}’s panel first: switching would leave it behind.` : '';
 }
 
 /** Go to where one thing is dealt with. Something of another workspace's is only listed, never acted on. */
@@ -476,7 +477,7 @@ async function start() {
   // First, so everything asked from here on names the right workspace.
   const workspace = await setupWorkspacePicker({
     workspaceSel: $('workspaceSel'), projectSel: $('projectSel'), projectPick: $('projectPick'),
-    onProblem: () => ui.toast('Jarvis couldn’t switch just now. Try again.'),
+    onProblem: () => ui.toast(`${assistantName()} couldn’t switch just now. Try again.`),
   });
   home.start();                       // after the menus: it needs to know the workspace
   dashboard.start();

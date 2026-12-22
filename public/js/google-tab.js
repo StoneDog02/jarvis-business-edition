@@ -1,6 +1,7 @@
 // The Google tab: which account this workspace or project uses, with Connect, Reconnect and
 // Disconnect. Signing in happens on Google's own page; nothing is kept here.
 
+import { assistantName } from './identity.js';
 const post = async (path, body = {}) => {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return { ...await res.json(), ok: res.ok };
@@ -10,7 +11,7 @@ export const googleStatus = (scope) => post('/api/google/status', { scope: scope
 const PROBLEMS = {
   'no-client': 'Google’s tool isn’t set up on this computer yet. The README (Step 8, “connect Google”) shows how.',
   busy: 'Another sign-in is already in progress.',
-  'busy-action': 'Jarvis is still carrying out something you approved. Try again in a moment.',
+  'busy-action': `${assistantName()} is still carrying out something you approved. Try again in a moment.`,
   timeout: 'The sign-in took too long, so nothing changed. Try again.',
   missing: 'Google’s tool couldn’t be found on this computer.',
   failed: 'The sign-in didn’t finish, so nothing changed. Try again.',
@@ -56,7 +57,7 @@ export function createGoogleTab({ scope }) {
       const head = `
         <p class="lead">${d.connected ? `Connected: <b>${esc(d.account || 'a Google account')}</b>` : '<b>No Google account is connected here.</b>'}
           ${d.own ? '' : `<br>Using the <b>${esc(d.profileLabel)}</b> account.`}</p>
-        <p class="foot">Jarvis uses this account for calendar, email and Drive in this workspace. A sign-in is kept on this computer only.</p>
+        <p class="foot">${assistantName()} uses this account for calendar, email and Drive in this workspace. A sign-in is kept on this computer only.</p>
         ${st.msg ? `<p class="err" role="status">${esc(st.msg)}</p>` : ''}`;
       if (p?.state === 'waiting') {
         return `${head}
@@ -89,7 +90,7 @@ export function createGoogleTab({ scope }) {
           ${d.canChoose ? '<button type="button" class="btn" data-act="google-assign" hidden>Switch to the chosen account</button>' : ''}
         </div>
         ${d.own && d.connected ? `<p class="foot">${d.profile === 'default'
-    ? 'Disconnect stops Jarvis using this sign-in. It stays on this computer for other tools.'
+    ? `Disconnect stops ${assistantName()} using this sign-in. It stays on this computer for other tools.`
     : 'Disconnect removes this sign-in from this computer.'} To withdraw access at Google too, visit <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">your Google permissions</a>.</p>` : ''}`;
     },
     after(sheet, _s, api) {

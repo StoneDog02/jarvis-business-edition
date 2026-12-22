@@ -45,7 +45,7 @@ test('due for 15 minutes, then overdue; a snoozed one counts from when it comes 
 });
 
 test('spoken answers: done words complete, dismiss words only clear; meetings are unchanged', () => {
-  for (const said of ['done', 'I did it', "I've done it", 'Jarvis, I’ve done that', 'mark it done']) assert.equal(alertAnswer(said, 'reminder'), 'complete', said);
+  for (const said of ['done', 'I did it', "I've done it", 'Atlas, I’ve done that', 'mark it done']) assert.equal(alertAnswer(said, 'reminder'), 'complete', said);
   for (const said of ['dismiss', 'clear it', 'got it', 'dismiss that']) assert.equal(alertAnswer(said, 'reminder'), 'dismiss', said);
   assert.equal(alertAnswer('done', 'headsup'), 'dismiss');
   assert.equal(alertAnswer('done', 'spend'), 'dismiss');

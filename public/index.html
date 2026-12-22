@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jarvis</title>
+<meta name="assistant-name" content="{{assistantName}}">
+<meta name="assistant-full-name" content="{{assistantFullName}}">
+<title>{{assistantName}}</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%234FD8FF' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/jarvis.css">
 </head>
@@ -12,7 +14,7 @@
 <!-- The main window: top bar (where you are), sidebar, Home, and Jarvis's panel on the right. -->
 <div class="app" id="hudRoot">
   <header class="topbar">
-    <div class="brand">J.A.R.V.I.S.</div>
+    <div class="brand" title="{{assistantFullName}}">{{assistantName}}</div>
     <div class="where">
       <div class="crumbs">
         <label class="pick" title="Each workspace has its own memory and conversations">
@@ -31,7 +33,7 @@
         <b id="viewWord">Workspace view</b>
       </div>
     </div>
-    <div class="viewtoggle" role="group" aria-label="What the dashboard shows. Jarvis stays in the workspace named on the left.">
+    <div class="viewtoggle" role="group" aria-label="What the dashboard shows. {{assistantName}} stays in the workspace named on the left.">
       <span class="lab" aria-hidden="true">View</span>
       <button type="button" data-view="workspace" aria-pressed="true">Workspace</button>
       <button type="button" data-view="everything" aria-pressed="false">Everything</button>
@@ -58,9 +60,9 @@
     <button type="button" class="ic" id="attentionBtn" title="Everything that needs doing">Attention<span class="navcount" id="attCount" hidden></span></button>
     <button type="button" class="ic" id="agendaBtn" title="Today and the next 7 days">Agenda</button>
     <button type="button" class="ic" id="remindersBtn" title="Your reminders">Reminders</button>
-    <button type="button" class="ic" id="activityBtn" title="Everything Jarvis has done or was asked to do">Activity</button>
+    <button type="button" class="ic" id="activityBtn" title="Everything {{assistantName}} has done or was asked to do">Activity</button>
     <hr>
-    <button type="button" class="ic" id="memoryBtn" title="What Jarvis remembers about you">Memory</button>
+    <button type="button" class="ic" id="memoryBtn" title="What {{assistantName}} remembers about you">Memory</button>
     <button type="button" class="ic" id="businessBtn" title="Instructions, profile, business pages, Google, setup and privacy">Workspace</button>
     <button type="button" class="ic" id="settingsBtn" title="Spending, morning brief, meeting heads-ups, quiet hours and notifications">Settings</button>
     <p class="sysline"><i aria-hidden="true"></i>[ <span class="wait">Connecting</span><span class="on">System online</span><span class="off">Check connection</span> ]</p>
@@ -141,18 +143,18 @@
   </main>
 
   <!-- Jarvis: open, or a narrow rail that keeps the orb, the status and Talk -->
-  <aside class="jarvis ticks" id="panel" aria-label="Jarvis">
+  <aside class="jarvis ticks" id="panel" aria-label="{{assistantName}}">
     <div class="phead">
-      <i class="sq ic" aria-hidden="true"></i><span class="jname">Jarvis</span><span class="spacer"></span>
+      <i class="sq ic" aria-hidden="true"></i><span class="jname">{{assistantName}}</span><span class="spacer"></span>
       <button type="button" class="iconbtn" id="panelBtn" aria-expanded="true" title="Press C to switch">Collapse</button><span class="dotbadge" id="openDot" hidden></span>
     </div>
     <div class="orbbox" id="orbBox">
       <canvas id="hud" aria-hidden="true"></canvas>
       <div class="orbslot" id="orbSlot"></div>
-      <div class="waveslot" id="waveSlot" title="Jarvis’s voice and your microphone"></div>
+      <div class="waveslot" id="waveSlot" title="{{assistantName}}’s voice and your microphone"></div>
     </div>
     <div class="label" id="label" role="status" aria-live="polite"><span class="name" id="sName">Idle</span><span class="sub" id="sSub">Ready when you are</span></div>
-    <button type="button" class="talk" id="talk" aria-label="Talk to Jarvis" title="Space talks, C collapses the panel, / types">Talk</button>
+    <button type="button" class="talk" id="talk" aria-label="Talk to {{assistantName}}" title="Space talks, C collapses the panel, / types">Talk</button>
     <button type="button" class="railalert" id="railAlert">Answer needed</button>
     <div class="stack" id="stack">
       <!-- Approval cards (send an email, add, move or remove an event) (Steps 3b, 3c) -->
@@ -186,7 +188,7 @@
   <div class="mempill" id="memPill" hidden></div>
   <!-- Collapsed and muted: the reply's words, so a reply is never invisible -->
   <section class="caption" id="captionBar" aria-label="Latest line">
-    <div class="hd"><i class="sq"></i><span class="who" id="capWho">Jarvis</span><span class="spacer"></span><button class="iconbtn" id="capOpen">Open Jarvis</button></div>
+    <div class="hd"><i class="sq"></i><span class="who" id="capWho">{{assistantName}}</span><span class="spacer"></span><button class="iconbtn" id="capOpen">Open {{assistantName}}</button></div>
     <div class="line" id="capText">Ready when you are.</div>
   </section>
 </div>
@@ -239,8 +241,8 @@
 
 <div class="overlay" id="stopped" hidden>
   <div class="sheet ticks stopped" role="alertdialog" aria-labelledby="stoppedTitle">
-    <h1 id="stoppedTitle">Jarvis has stopped</h1>
-    <p class="lead">The Jarvis window on your Mac was closed, or your Mac restarted. Double-click <b>Start Jarvis</b> in the jarvis folder to start it again. This page will reconnect by itself.</p>
+    <h1 id="stoppedTitle">{{assistantName}} has stopped</h1>
+    <p class="lead">The {{assistantName}} window on your Mac was closed, or your Mac restarted. Double-click <b>Start Jarvis</b> in the jarvis folder to start it again. This page will reconnect by itself.</p>
   </div>
 </div>
 

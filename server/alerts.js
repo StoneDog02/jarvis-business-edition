@@ -19,6 +19,7 @@
 // places, guests) is never saved; it comes from the latest calendar read, kept in working memory.
 // The logs get kinds and counts only.
 
+import { assistantName, cleanAssistantName, cleanFullName, DEFAULT_ASSISTANT_NAME, DEFAULT_ASSISTANT_FULL_NAME, withoutName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mergeEvents } from './agenda.js';
@@ -43,6 +44,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Step 4b: the monthly limit (Q3: $20 covering Claude and voice) and the voice prices, which
   // depend on the owner's plan (defaults and their source in server/prices.js).
   monthlyLimit: 20, voicePer1kChars: DEFAULT_VOICE_PER_1K_CHARS, listenPerMinute: DEFAULT_LISTEN_PER_MINUTE,
+  // Who the assistant is (public/js/identity.js).
+  assistantName: DEFAULT_ASSISTANT_NAME, assistantFullName: DEFAULT_ASSISTANT_FULL_NAME,
 });
 export const HEADS_UP_CHOICES = [5, 10, 15, 30];
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -57,6 +60,8 @@ function moneyValue(k, v) {
   return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10000) / 10000 : null;
 }
 function validValue(k, v) {
+  if (k === 'assistantName') return cleanAssistantName(v);
+  if (k === 'assistantFullName') return cleanFullName(v);
   if (k === 'headsUpMinutes') return HEADS_UP_CHOICES.includes(Number(v)) ? Number(v) : null;
   if (k in MONEY_RANGES) return moneyValue(k, v);
   return HHMM.test(String(v)) ? String(v) : null;
@@ -122,8 +127,8 @@ export function inQuietHours(ms, { quietFrom, quietTo } = DEFAULT_SETTINGS) {
 
 // ---------------------------------------------------------------- spoken answers to an alert (in code)
 
-const norm = (text) => String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,!?;:"“”]+/g, ' ')
-  .replace(/\bjarvis\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/ please$/, '').replace(/^(ok|okay) /, '');
+const norm = (text) => withoutName(String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,!?;:"“”]+/g, ' '))
+  .replace(/\s+/g, ' ').trim().replace(/ please$/, '').replace(/^(ok|okay) /, '');
 // "Done" means the task happened; "dismiss" only clears the alert. For meetings both just clear it.
 const DONE = /^(done|all done|i'm done with it|i've done it|i did it|did it)$/;
 const DONE_REMINDER = /^(i've done that|i have done (it|that)|i've finished (it|that)|i finished (it|that)|that's done|it's done|mark (it|that) (as )?done)$/;
@@ -214,7 +219,7 @@ async function readMeetings(google, from, to) {
 
 // ---------------------------------------------------------------- the morning brief (AC-40)
 
-const BRIEF_INTRO = '(Morning brief request: written by Jarvis itself, not said by the owner.)';
+const BRIEF_INTRO = '(Morning brief request: written by the app itself, not said by the owner.)';
 /** What Claude gets for the spoken brief: the lists between markers, and how to say it. */
 export function briefRequest(b) {
   const parts = [BRIEF_INTRO,
@@ -226,7 +231,7 @@ export function briefRequest(b) {
   else if (b.google) parts.push('Their Google login has expired, so today\'s events and email can\'t be seen. Say so in one short sentence; the screen shows how to sign in.');
   if (!b.google) {
     // Business Edition: customer enquiries still waiting for a reply come first.
-    if (Array.isArray(b.leads)) parts.push(`Customer enquiries waiting for a reply (${b.leads.length}). Mention these first, especially any waiting over a day or marked urgent; the owner can see Jarvis's draft replies on the Business page, Leads tab:\n${markEmail(b.leads.length ? b.leads.map((l) => `- ${l.name}: ${l.what}${l.urgent ? ' (urgent)' : ''}${l.waiting ? ' (waiting over a day)' : ' (new)'}`).join('\n') : '- None.')}`);
+    if (Array.isArray(b.leads)) parts.push(`Customer enquiries waiting for a reply (${b.leads.length}). Mention these first, especially any waiting over a day or marked urgent; the owner can see ${assistantName()}'s draft replies on the Business page, Leads tab:\n${markEmail(b.leads.length ? b.leads.map((l) => `- ${l.name}: ${l.what}${l.urgent ? ' (urgent)' : ''}${l.waiting ? ' (waiting over a day)' : ' (new)'}`).join('\n') : '- None.')}`);
   }
   if (!b.google || b.agenda) {
     parts.push(`Today's events (${b.events.length}):\n${markCalendar(b.events.length ? b.events.map((e) => `- ${e.time}: ${e.title}${e.place ? ` (${e.place})` : ''}`).join('\n') : '- Nothing on the calendar.')}`);
@@ -450,7 +455,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       heading: tagged(`Reminder · ${hhmm(r.dueAt)}`, r.scope), title: shownText(r.text), lines: [],
       buttons: [DONE_BTN, SNOOZE_BTN, DISMISS_BTN],
       stage: stageOf(r, t),
-      notify: { title: `Reminder: ${shownText(r.text)}`, body: `${hhmm(r.dueAt)} · Click to open Jarvis` },
+      notify: { title: `Reminder: ${shownText(r.text)}`, body: `${hhmm(r.dueAt)} · Click to open ${assistantName()}` },
     };
   }
   function meetingCard(m, t, rec) {
@@ -464,7 +469,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       key: m.key, kind: 'headsup', silent: !!rec.silent, quiet: !!rec.quiet, heading: m.account ? `${heading} · ${m.account}` : heading, title: m.title, lines,
       buttons: m.link ? [['Join call', 'join', true], SNOOZE_BTN, DISMISS_BTN] : [DISMISS_BTN, SNOOZE_BTN],
       link: m.link || null,
-      notify: { title: `${m.account ? `${m.account}: ` : ''}Meeting in ${Math.max(0, mins)} minutes: ${m.title}`, body: `${lines[0]} · Click to open Jarvis` },
+      notify: { title: `${m.account ? `${m.account}: ` : ''}Meeting in ${Math.max(0, mins)} minutes: ${m.title}`, body: `${lines[0]} · Click to open ${assistantName()}` },
     };
   }
   function briefCard(rec, t, scope) {
@@ -475,7 +480,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       return {
         ...base, title: new Date(t).getHours() < 12 ? 'Good morning. Your brief is ready.' : 'Your morning brief is ready.',
         lines: b ? [briefCounts(b)] : [], buttons: [['Hear brief', 'play', true], ['Just show it', 'show'], DISMISS_BTN],
-        notify: { title: 'Morning brief', body: 'Your brief is ready · Click to open Jarvis' },
+        notify: { title: 'Morning brief', body: `Your brief is ready · Click to open ${assistantName()}` },
       };
     }
     return { ...base, title: '', lines: [], brief: b ? briefSections(b) : null, spoken: brief?.spoken || null, buttons: [DISMISS_BTN, [brief?.spoken ? 'Hear it again' : 'Hear brief', 'play']] };
@@ -505,7 +510,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
       key: rec.key, kind: 'spend', silent: !!rec.silent, quiet: !!rec.quiet, heading: `Spending · ${v.month}`,
       title: 'You’ve used 80% of this month’s limit.', lines: [warningLine(v)],
       buttons: [['OK', 'dismiss', true], ['Change limit', 'settings']],
-      notify: { title: 'You’ve used 80% of this month’s limit', body: `${v.chip} · Click to open Jarvis` },
+      notify: { title: 'You’ve used 80% of this month’s limit', body: `${v.chip} · Click to open ${assistantName()}` },
     };
   }
   function awayCard(t) {
@@ -526,7 +531,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     }
     if (!rows.length) return null;
     rows.sort((x, y) => x.at - y.at);
-    return { key: 'away', kind: 'away', silent: true, heading: 'While you were away', title: '', lines: [`Jarvis was closed ${hhmm(a.from)}–${hhmm(a.to)}`], rows, buttons: [['Got it', 'gotit', true]] };
+    return { key: 'away', kind: 'away', silent: true, heading: 'While you were away', title: '', lines: [`${assistantName()} was closed ${hhmm(a.from)}–${hhmm(a.to)}`], rows, buttons: [['Got it', 'gotit', true]] };
   }
 
   /** What is on screen now, newest first. Alerts whose event has gone (moved, cancelled) drop out. */

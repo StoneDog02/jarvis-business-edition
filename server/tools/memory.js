@@ -172,7 +172,7 @@ export const searchPastTool = {
     // Only the matching parts and the day go to Claude: no title made from other words (BUG-38).
     const text = hits.map((h) => {
       const when = new Date(h.startedAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-      return `Conversation on ${when}:\n` + h.snippets.map((s) => `${s.role === 'user' ? 'The owner' : 'Jarvis'}: ${s.text}`).join('\n');
+      return `Conversation on ${when}:\n` + h.snippets.map((s) => `${s.role === 'user' ? 'The owner' : 'The app'}: ${s.text}`).join('\n');
     }).join('\n\n');
     const top = hits[0];
     return {

@@ -5,6 +5,7 @@
 // spending total, so the limit still holds. It never touches anything in Google or on the website,
 // and never anything outside the data folder it is given.
 
+import { assistantName } from '../../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -44,5 +45,5 @@ export function deleteData(root) {
 }
 
 export const PRIVACY_FACTS = Object.freeze({
-  stays: 'Everything Jarvis keeps is in one folder on this computer (business-data): what it remembers, past conversations, reminders, the Activity record, your About page, leads, quotes and website reports.',
+  get stays() { return `Everything ${assistantName()} keeps is in one folder on this computer (business-data): what it remembers, past conversations, reminders, the Activity record, your About page, leads, quotes and website reports.`; },
 });

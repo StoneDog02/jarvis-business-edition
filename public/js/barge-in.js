@@ -10,6 +10,7 @@
 // Pure logic (no browser APIs): tested in tests/barge-in.test.js.
 
 import { normalise } from './speech-text.js';
+import { assistantName } from './identity.js';
 
 export const BARGE_IN = {
   levelThreshold: 0.45,   // 0..1 microphone level (decibel scale, about -37 dB) that counts as voice
@@ -20,7 +21,8 @@ export const BARGE_IN = {
 };
 
 const FILLERS = new Set(['uh', 'um', 'umm', 'uhm', 'er', 'erm', 'ah', 'oh', 'mm', 'mmm', 'hmm', 'mhm', 'uh-huh', 'uhhuh', 'huh', 'yeah', 'yep', 'yup', 'ok', 'okay', 'right', 'sure', 'aha']);
-const STOP_WORDS = ['stop', 'wait', 'hang on', 'hold on', 'jarvis', 'sorry'];
+// Saying the assistant's name stops it too.
+const stopWords = () => ['stop', 'wait', 'hang on', 'hold on', normalise(assistantName()), 'sorry'];
 
 function words(text) {
   return normalise(text).replace(/'/g, '').split(' ').filter(Boolean);
@@ -116,7 +118,7 @@ export function createBargeIn({ useLevel, settings = BARGE_IN }) {
       const text = normalise(heard);
       const said = normalise(jarvisText);
       // "Stop", "wait", "hold on" stop Jarvis straight away, unless Jarvis itself just said them.
-      if (STOP_WORDS.some((w) => new RegExp(`\\b${w}\\b`).test(text) && !new RegExp(`\\b${w}\\b`).test(said))) return true;
+      if (stopWords().some((w) => new RegExp(`\\b${w}\\b`).test(text) && !new RegExp(`\\b${w}\\b`).test(said))) return true;
       const real = h.filter((w) => !FILLERS.has(w));
       if (real.length < settings.minWords) return false;
       return !isLikelyEcho(heard, jarvisText, settings.echoOverlap);

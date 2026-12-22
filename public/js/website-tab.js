@@ -2,6 +2,7 @@
 // own website with a suggested fix for each problem. Jarvis only looks: it never changes the
 // website and never fills in its forms.
 
+import { assistantName } from './identity.js';
 const MARK = { ok: '✓', warn: '!', bad: '✕', unknown: '?' };
 const WORD = { ok: 'Fine', warn: 'Look at this', bad: 'Fix this', unknown: 'Couldn’t check' };
 
@@ -18,7 +19,7 @@ export function reportHtml(r, esc) {
       <li class="${x.status}"><span class="mk" aria-hidden="true">${MARK[x.status]}</span>
         <div><b>${esc(x.title)}</b> <span class="tag${x.status === 'bad' || x.status === 'warn' ? ' amber' : ''}">${WORD[x.status]}</span>
         <div>${esc(x.says)}</div>${x.fix ? `<div class="fix"><b>Suggested fix:</b> ${esc(x.fix)}</div>` : ''}</div></li>`).join('')}</ul>
-    <p class="foot">Checked ${esc(when(r.checkedAt))}. Jarvis only looks at your website: it never changes it or fills in its forms.</p>`;
+    <p class="foot">Checked ${esc(when(r.checkedAt))}. ${assistantName()} only looks at your website: it never changes it or fills in its forms.</p>`;
 }
 
 export function createWebsiteTab() {
@@ -34,7 +35,7 @@ export function createWebsiteTab() {
     render(_s, api) {
       const { esc } = api;
       return `
-        <p class="lead">Jarvis checks your website is up, your security certificate and domain aren’t about to run out, the contact page works, links aren’t broken, and how quickly it loads. It checks by itself about once a day when Jarvis opens.</p>
+        <p class="lead">${assistantName()} checks your website is up, your security certificate and domain aren’t about to run out, the contact page works, links aren’t broken, and how quickly it loads. It checks by itself about once a day when ${assistantName()} opens.</p>
         <label class="fld"><span>Your website</span><input data-site type="url" autocomplete="url" placeholder="yourbusiness.com" value="${esc(st.site)}"></label>
         <div class="btns"><button type="button" class="btn primary" data-act="web-check"${st.busy ? ' disabled' : ''}>${st.busy ? 'Checking… (up to a minute)' : 'Check my website'}</button></div>
         ${st.msg ? `<p class="err" role="status">${esc(st.msg)}</p>` : ''}

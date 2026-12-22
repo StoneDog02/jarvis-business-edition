@@ -1,6 +1,7 @@
 // Starts Jarvis: the local server on this Mac, then opens the window in Chrome (AC-49).
 // Messages here are the ones designed in docs/wireframes/setup.html (frames 1 to 3).
 
+import { assistantName, setIdentity } from '../public/js/identity.js';
 import http from 'node:http';
 import { fakeWebFetch, fakeCertInfo } from './business/fake-web.js';
 import { renderWithChrome } from './business/web.js';
@@ -46,7 +47,7 @@ async function alreadyRunning() {
   }
 }
 
-console.log('Starting Jarvis…');
+console.log(`Starting ${assistantName()}…`);
 // JARVIS_FAKE_BRAIN=1 swaps Claude for a free stand-in (for testing the window without a key).
 const fake = process.env.JARVIS_FAKE_BRAIN === '1';
 if (fake) console.log('(Test mode: using the stand-in brain, not Claude.)');
@@ -66,6 +67,7 @@ const logs = createLogs();
 const clock = createClock({ testMode: fake });
 const reminders = createReminderStore({ root: dataRoot, now: clock.now, logs });
 const alertSettings = createSettingsStore({ root: dataRoot, logs });
+setIdentity(alertSettings.get());
 // Step 4b: this month's estimated spend (data/spend/YYYY-MM.json): counts and amounts only.
 const spend = createSpendMeter({ root: dataRoot, settings: alertSettings, now: clock.now, logs, safetyCap: MAX_CALLS_PER_REPLY });
 if (fake && !process.env.FAKE_GWS_RECORD) process.env.FAKE_GWS_RECORD = path.join(dataRoot, 'fake-gws-writes.jsonl');
@@ -87,7 +89,7 @@ ensurePrivateDir(DATA_DIR);
 if (fakeMode) fs.mkdirSync(path.dirname(envFile), { recursive: true, mode: 0o700 });
 // Checked before anything is set up: an older Jarvis still running must not have its data moved.
 if (await alreadyRunning()) {
-  console.log('Jarvis is already running. Opening it in your browser.');
+  console.log(`${assistantName()} is already running. Opening it in your browser.`);
   console.log('You can close this extra window.');
   openInBrowser();
   process.exit(0);
@@ -113,7 +115,7 @@ try {
 } catch (err) {
   // Most likely moving older data into Personal failed. Nothing was deleted.
   console.log('');
-  console.log('Jarvis couldn’t start: it couldn’t set up your workspaces.');
+  console.log(`${assistantName()} couldn’t start: it couldn’t set up your workspaces.`);
   console.log(err.message);
   process.exit(1);
 }
@@ -124,21 +126,21 @@ server.on('upgrade', app.upgrade);
 
 server.on('error', async (err) => {
   if (err.code === 'EADDRINUSE' && await alreadyRunning()) {
-    console.log('Jarvis is already running. Opening it in your browser.');
+    console.log(`${assistantName()} is already running. Opening it in your browser.`);
     console.log('You can close this extra window.');
     openInBrowser();
     process.exit(0);
   }
   console.log('');
-  console.log('Jarvis couldn’t start.');
+  console.log(`${assistantName()} couldn’t start.`);
   if (err.code === 'EADDRINUSE') {
-    console.log(`Something else on your Mac is using the address Jarvis needs (port ${port}).`);
+    console.log(`Something else on your Mac is using the address ${assistantName()} needs (port ${port}).`);
   } else {
     console.log(`Something went wrong while starting (${err.code || err.message}).`);
   }
   console.log('');
   console.log('What to do:');
-  console.log('1. Close any other Jarvis windows.');
+  console.log(`1. Close any other ${assistantName()} windows.`);
   console.log('2. Double-click Start Jarvis again.');
   console.log('3. If that doesn’t work, restart your Mac and try once more.');
   process.exit(1);
@@ -146,11 +148,11 @@ server.on('error', async (err) => {
 
 // Listen on this Mac only: nothing on the network can reach Jarvis.
 server.listen(port, '127.0.0.1', () => {
-  console.log('Ready. Jarvis is open in your browser.');
+  console.log(`Ready. ${assistantName()} is open in your browser.`);
   console.log(`If it didn’t open, go to: ${url}`);
   console.log('');
-  console.log('Keep this window open while you use Jarvis.');
-  console.log('To stop Jarvis, close this window.');
+  console.log(`Keep this window open while you use ${assistantName()}.`);
+  console.log(`To stop ${assistantName()}, close this window.`);
   openInBrowser();
 });
 

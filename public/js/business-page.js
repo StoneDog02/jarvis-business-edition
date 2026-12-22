@@ -3,6 +3,7 @@
 // (Leads, Website, Quotes, Privacy). Opened from "Business" in the controls bar; Esc or Close
 // goes back. Everything here is kept on this computer; wording follows docs/design-notes.md.
 
+import { assistantName } from './identity.js';
 import { checkRowsHtml, runSetupCheck } from './setup.js';
 import { getScope } from './scope.js';
 import { contextName } from './page-frame.js';
@@ -20,10 +21,10 @@ export function esc(t) { return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&
 
 // Plain words for what can go wrong when Jarvis writes something with Claude.
 export const WRITE_ERRORS = {
-  key: 'Jarvis needs a working Claude key for this. Open the Setup tab and click Check my setup.',
-  paused: 'Jarvis has reached this month’s spending limit, so it can’t write this now. You can raise the limit in Settings.',
+  key: `${assistantName()} needs a working Claude key for this. Open the Setup tab and click Check my setup.`,
+  paused: `${assistantName()} has reached this month’s spending limit, so it can’t write this now. You can raise the limit in Settings.`,
   claude: 'Claude didn’t answer just now. Try again in a minute.',
-  unreadable: 'Claude’s answer came back in a form Jarvis couldn’t use. Try again.',
+  unreadable: `Claude’s answer came back in a form ${assistantName()} couldn’t use. Try again.`,
 };
 export const writeError = (kind) => WRITE_ERRORS[kind] || 'Something went wrong. Try again in a minute.';
 
@@ -106,19 +107,19 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
     const docs = s.docs.length ? `<ul class="doclist">${s.docs.map((d, i) => `<li>${esc(d.name)} <button type="button" class="btn xs" data-act="doc-remove" data-i="${i}">Remove</button></li>`).join('')}</ul>` : '';
     const when = s.about?.editedAt || s.about?.writtenAt;
     return `
-      <p class="lead">Jarvis uses this page in every answer: your services, prices, hours, team and how you like to sound. Check it and change anything that’s wrong.</p>
+      <p class="lead">${assistantName()} uses this page in every answer: your services, prices, hours, team and how you like to sound. Check it and change anything that’s wrong.</p>
       <label class="fld"><span>Business name here (used on quotes and emails)</span><input data-f="business" maxlength="80" value="${esc(s.businessName)}"></label>
       <div class="bizrow">
         <label class="fld grow"><span>Your website</span><input data-f="site" value="${esc(s.site)}" placeholder="For example: yourbusiness.com" autocomplete="url" spellcheck="false"></label>
         <label class="btn filebtn">Add documents<input type="file" data-f="docs" accept=".pdf,.txt,.md,.csv,application/pdf,text/plain" multiple hidden></label>
         <button type="button" class="btn primary" data-act="draft"${s.busy ? ' disabled' : ''}>${s.busy ? 'Reading…' : 'Read my website'}</button>
       </div>
-      <p class="foot">Documents: price lists, brochures or FAQs, as PDF or text, up to 5. Jarvis only reads your website; it never changes it.</p>
+      <p class="foot">Documents: price lists, brochures or FAQs, as PDF or text, up to 5. ${assistantName()} only reads your website; it never changes it.</p>
       ${docs}
       ${s.busy ? '<p class="note" role="status">Reading your website and documents. This can take up to a minute.</p>' : ''}
       ${s.msg ? `<p class="${s.saved ? 'ok' : 'err'}" role="status">${esc(s.msg)}</p>` : ''}
       ${s.problems.length ? `<ul class="problems">${s.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
-      ${s.draft ? '<p class="note"><b>This is Jarvis’s draft.</b> Check every line, especially prices, then click Save. Until you do, Jarvis keeps using the saved page.</p>' : when ? `<p class="foot">Last saved ${esc(new Date(when).toLocaleString())}.</p>` : ''}
+      ${s.draft ? `<p class="note"><b>This is ${assistantName()}’s draft.</b> Check every line, especially prices, then click Save. Until you do, ${assistantName()} keeps using the saved page.</p>` : when ? `<p class="foot">Last saved ${esc(new Date(when).toLocaleString())}.</p>` : ''}
       <div class="aboutform">
         ${s.sections.map((sec) => `<label class="fld"><span>${esc(sec.title)}</span><textarea data-sec="${sec.id}" rows="${sec.id === 'summary' || sec.id === 'tone' ? 3 : 5}" placeholder="${sec.id === 'prices' ? 'One price per line, for example: - Boiler service: £85' : ''}">${esc(shown[sec.id] || '')}</textarea></label>`).join('')}
       </div>
@@ -134,7 +135,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
       if (out.ok) { state.draft = out.draft; state.sources = out.sources; state.msg = ''; }
       else { state.msg = out.kind === 'nothing' ? (state.problems.shift() || 'Nothing to read.') : writeError(out.kind); state.saved = false; }
     } catch {
-      state.msg = 'Jarvis didn’t answer. Check that it’s still running.'; state.saved = false;
+      state.msg = `${assistantName()} didn’t answer. Check that it’s still running.`; state.saved = false;
     }
     state.busy = false; render();
   }
@@ -144,7 +145,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
     const site = sheet.querySelector('[data-f="site"]')?.value.trim() ?? state.site;
     const business = sheet.querySelector('[data-f="business"]')?.value;
     const out = await bizPost('about/save', { business, sections, site, sources: state.draft ? state.sources : null });
-    if (out.ok) { state.about = out.about; state.draft = null; state.site = site; if (business !== undefined) state.businessName = business.trim() || state.businessName; state.msg = 'Saved. Jarvis uses this in every answer from now on.'; state.saved = true; }
+    if (out.ok) { state.about = out.about; state.draft = null; state.site = site; if (business !== undefined) state.businessName = business.trim() || state.businessName; state.msg = `Saved. ${assistantName()} uses this in every answer from now on.`; state.saved = true; }
     else { state.msg = 'That didn’t save on this computer. Try again.'; state.saved = false; }
     state.problems = [];
     render();
@@ -208,12 +209,12 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
       state.setupOk = out.ok;
       state.setupMsg = out.ok ? 'Saved. Click Check my setup to test it.'
         : out.kind === 'shape' ? `That doesn’t look like ${out.problems.map((p) => p.label).join(' or ')}. Copy it again and paste it.`
-          : 'Jarvis couldn’t save that on this computer. Try again.';
+          : `${assistantName()} couldn’t save that on this computer. Try again.`;
       render();
       if (out.ok) onKeysSaved();
     } else if (act === 'check') {
       b.disabled = true; b.textContent = 'Checking…';
-      try { state.check = await runSetupCheck(); } catch { state.check = { summary: 'I couldn’t run the check. Is Jarvis still running?', rows: [] }; }
+      try { state.check = await runSetupCheck(); } catch { state.check = { summary: `I couldn’t run the check. Is ${assistantName()} still running?`, rows: [] }; }
       render();
     } else {
       const t = ALL_TABS.find((x) => x.id === tab);

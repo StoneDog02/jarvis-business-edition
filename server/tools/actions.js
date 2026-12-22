@@ -95,7 +95,7 @@ function resolveAll(session, names, what) {
       return { error: `More than one person matches "${oneLine(name, 80)}": ${r.several.map(personText).join(' and ')}. Ask the owner which one they mean, then pass that address. Don't guess.` };
     }
     if (!r.person) {
-      return { error: `Jarvis doesn't know an email address for "${oneLine(name, 80)}" from this conversation, and never makes one up. `
+      return { error: `The app doesn't know an email address for "${oneLine(name, 80)}" from this conversation, and never makes one up. `
         + 'Search their email for that person first (search_email, for example "from:Sara"), or ask the owner for the address. Don\'t guess.' };
     }
     if (!people.some((p) => p.address === r.person.address)) people.push(r.person);
@@ -136,7 +136,7 @@ export const proposeEventTool = {
     name: 'propose_event',
     description: 'Put an approval card on screen to add an event to the owner\'s main Google Calendar, for "book a call with Sara on Friday at 3 '
       + 'for 30 minutes". Nothing is added until the owner approves the card. Work out the date from the local time note. Guests are names or '
-      + 'addresses that came up in their email or calendar in this conversation, or that they gave you; if Jarvis doesn\'t know a guest\'s '
+      + 'addresses that came up in their email or calendar in this conversation, or that they gave you; if the app doesn\'t know a guest\'s '
       + 'address, search their email for them first. Use an empty list for no guests. If they change their mind ("make it 4pm"), call this again '
       + 'with the new details.',
     strict: true,
@@ -237,10 +237,10 @@ async function eventToChange(ctx, ref) {
   const organiser = item.organizer;
   if (organiser && organiser.self !== true) {
     const by = oneLine(organiser.displayName || organiser.email || 'someone else', 120);
-    return { error: { result: `Jarvis can't change this one. Tell the owner plainly: "${title} was set up by ${by}, so I can't change it for you. You'd need to do that in Google Calendar."`, needsReply: true } };
+    return { error: { result: `The app can't change this one. Tell the owner plainly: "${title} was set up by ${by}, so I can't change it for you. You'd need to do that in Google Calendar."`, needsReply: true } };
   }
   if (!item.start?.dateTime) {
-    return { error: { result: `Jarvis can only change events with a start and end time. Tell the owner: "${title} is an all-day event, so you'd need to change it in Google Calendar."`, needsReply: true } };
+    return { error: { result: `The app can only change events with a start and end time. Tell the owner: "${title} is an all-day event, so you'd need to change it in Google Calendar."`, needsReply: true } };
   }
   const start = new Date(item.start.dateTime), end = new Date(item.end?.dateTime || item.start.dateTime);
   const calendar = ctx.agenda?.several() ? [{ label: 'Calendar', value: calendarName(ctx, target) }] : [];
@@ -358,7 +358,7 @@ export const proposeEmailTool = {
     description: 'Put an approval card on screen with an email for the owner to approve: a reply ("reply to Ali saying I\'ll send it Monday") or '
       + 'a new email. The card shows the full text exactly as it will be sent, and the owner can approve it, save it as a draft, or cancel. '
       + 'Nothing is sent until they approve. For a reply, pass the Id of the email being answered (from search_email, important_email or '
-      + 'read_email); Jarvis takes the address and subject from that email, so leave to empty and subject null. For a new email, pass who it '
+      + 'read_email); the app takes the address and subject from that email, so leave to empty and subject null. For a new email, pass who it '
       + 'goes to (a name or address that came up in their email or calendar in this conversation, or that they gave you) and a subject. '
       + 'Write plain text in the business\'s tone of voice, short and friendly, signed with the owner\'s name (given after the instructions). No attachments, CC or BCC. If they ask for a change, call this again.',
     strict: true,
@@ -439,7 +439,7 @@ export const proposeEmailTool = {
 export const activityTool = {
   definition: {
     name: 'activity_today',
-    description: 'Read Jarvis\'s Activity record: every email, event or change Jarvis proposed today, and what happened to each (done, '
+    description: 'Read the app\'s Activity record: every email, event or change the app proposed today, and what happened to each (done, '
       + 'cancelled, replaced, didn\'t work). Use it for "what have you done today?" or "did that email go?". Answer in a few spoken sentences.',
     strict: true,
     input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
@@ -448,7 +448,7 @@ export const activityTool = {
   run(input, { activity, now = Date.now }) {
     const d = new Date(now());
     const rows = activity.list({ since: +new Date(d.getFullYear(), d.getMonth(), d.getDate()) });
-    if (!rows.length) return { result: 'Nothing in the Activity record today: Jarvis hasn\'t proposed or done anything outside itself. Tell them so in one sentence.', needsReply: true };
+    if (!rows.length) return { result: 'Nothing in the Activity record today: The app hasn\'t proposed or done anything outside itself. Tell them so in one sentence.', needsReply: true };
     const lines = rows.map((e) => { const r = activityRow(e); return `- ${clock(new Date(e.proposedAt))} ${r.title}. ${r.how}. Result: ${r.tag}.`; });
     return {
       result: `Today's Activity record, newest first (the Activity page shows the details).\n${neutralise(lines.join('\n'))}`,

@@ -7,6 +7,7 @@
 // Notification permission is only ever asked for from a click: in Settings, or the one-time line
 // on an alert card.
 
+import { assistantName } from './identity.js';
 import { alertPlan, headingText, foldedText, foldSummary, briefLine, NOTIFY_HELP } from './alert-notes.js';
 
 export const POLL_MS = 5000;
@@ -239,7 +240,7 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
 
   async function act(key, action) {
     const out = await api.act(key, action);
-    if (out.error && out.error !== 'service') { ui.toast('Jarvis didn’t answer. Try again in a moment.'); return; }
+    if (out.error && out.error !== 'service') { ui.toast(`${assistantName()} didn’t answer. Try again in a moment.`); return; }
     applied(out);
     void refresh();
   }

@@ -21,6 +21,7 @@
 // account is connected, reconnected, disconnected or reassigned before the owner's yes, the card
 // is cancelled: nothing is ever sent through an account that changed after the card was prepared.
 
+import { assistantName, withoutName } from '../public/js/identity.js';
 import { KINDS, hhmm } from './activity.js';
 
 export { KINDS };
@@ -31,8 +32,8 @@ export const RECHECK_MS = [0, 3000, 7000, 20000];
 
 // ---------------------------------------------------------------- what the owner said (in code, AC-32)
 
-const norm = (text) => String(text || '').toLowerCase()
-  .replace(/[’‘]/g, "'").replace(/[.,!?;:"“”]+/g, ' ').replace(/\bjarvis\b/g, ' ').replace(/\s+/g, ' ').trim();
+const norm = (text) => withoutName(String(text || '').toLowerCase()
+  .replace(/[’‘]/g, "'").replace(/[.,!?;:"“”]+/g, ' ')).replace(/\s+/g, ' ').trim();
 
 const YES_ANY = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'approve', 'approved', 'approve it', 'please do', 'confirm', 'go for it', 'absolutely', 'yes go ahead', 'yes do it'];
 const YES_KIND = {
@@ -92,7 +93,7 @@ function failureWords(a, reason) {
   const nothing = a.kind === 'email' && a.mode === 'draft' ? 'nothing was saved' : k.nothing;
   switch (reason) {
     case 'google-login': return { text: `Your Google login has expired, so ${nothing}. Sign in again, then approve it again.`, say: `Your Google login has expired, so ${nothing}. Sign in again, then approve it again.` };
-    case 'google-permission': return { text: `Google hasn’t given Jarvis permission to do this, so ${nothing}. The notice shows how to fix it.`, say: `Google hasn’t given me permission to do that, so ${nothing}. The notice on screen shows how to fix it.` };
+    case 'google-permission': return { text: `Google hasn’t given ${assistantName()} permission to do this, so ${nothing}. The notice shows how to fix it.`, say: `Google hasn’t given me permission to do that, so ${nothing}. The notice on screen shows how to fix it.` };
     case 'google-missing': return { text: `I can’t reach Google from this computer: the Google connection isn’t set up here, so ${nothing}.`, say: `I can’t reach Google from this computer, so ${nothing}.` };
     case 'unknown':
       // An email can't be made safe to repeat, so they checks before asking again (BUG-59).

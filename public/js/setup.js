@@ -1,6 +1,7 @@
 // The setup checklist screen (setup.html frames 4 to 13), covering what Step 1 needs:
 // Claude key, voice, microphone, and the Anthropic Console safety net (AC-48, AC-50, AC-51).
 
+import { assistantName } from './identity.js';
 import { setupSteps, openStep } from './setup-steps.js';
 import { getScope } from './scope.js';
 import { getStatus } from './api.js';
@@ -19,12 +20,12 @@ function pasteBox(name, label, hint = '') {
   return `<label class="fld"><span>${label}</span><input type="password" data-key="${name}" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste here">${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
 const SAVE_KEYS = '<button class="btn primary" data-act="save-keys">Save</button>';
-const KEY_FOOT = '<p class="foot">Your key is saved in Jarvis’s settings file on this computer. Jarvis never shows it on screen or sends it anywhere except to that service.</p>';
+const KEY_FOOT = `<p class="foot">Your key is saved in ${assistantName()}’s settings file on this computer. ${assistantName()} never shows it on screen or sends it anywhere except to that service.</p>`;
 const keyError = (msg) => (msg ? `<p class="err" role="alert">${msg}</p>` : '');
 
 function ownerBody(o, msg) {
   return `
-    <p>So Jarvis knows who it works for. It uses your name when it talks to you and to sign emails you approve.</p>
+    <p>So ${assistantName()} knows who it works for. It uses your name when it talks to you and to sign emails you approve.</p>
     <label class="fld"><span>Your name</span><input data-owner="name" maxlength="80" autocomplete="name" value="${esc(o?.name || '')}" placeholder="For example: Sam Taylor"></label>
     <label class="fld"><span>Your business</span><input data-owner="business" maxlength="80" autocomplete="organization" value="${esc(o?.business || '')}" placeholder="For example: Taylor Plumbing"></label>
     ${keyError(msg)}
@@ -36,13 +37,13 @@ function claudeBody(c, msg) {
     <p>I couldn’t reach Claude to check your key. This is on their side, or your internet is down; try again in a few minutes.</p>
     <div class="btns"><button class="btn primary" data-act="recheck">Check again</button><button class="btn" data-act="skip-claude">Continue anyway</button></div>`;
   if (c === 'bad-model') return `
-    <p>Your key works, but the model name in Jarvis’s settings file (after <code class="c">JARVIS_MODEL=</code>) isn’t one Claude recognises. Delete that line to use the recommended model, then click <b>Check again</b>.</p>
+    <p>Your key works, but the model name in ${assistantName()}’s settings file (after <code class="c">JARVIS_MODEL=</code>) isn’t one Claude recognises. Delete that line to use the recommended model, then click <b>Check again</b>.</p>
     <div class="btns"><button class="btn primary" data-act="recheck">Check again</button></div>`;
   return `
-    ${c === 'invalid' ? '<p>That Claude key didn’t work. Usually it was copied with a character missing, or it has been turned off. Copy it again (or create a new one) and paste it below.</p>' : '<p>Jarvis needs this key to think. Without it, nothing else works.</p>'}
+    ${c === 'invalid' ? '<p>That Claude key didn’t work. Usually it was copied with a character missing, or it has been turned off. Copy it again (or create a new one) and paste it below.</p>' : `<p>${assistantName()} needs this key to think. Without it, nothing else works.</p>`}
     <ol><li>Open the <a href="${CONSOLE_KEYS}" target="_blank" rel="noopener">Anthropic Console</a> and sign in (or create an account).</li>
     <li>Add some credit under <b>Billing</b> ($5 is plenty to start).</li>
-    <li>Go to <b>API keys</b>, click <b>Create key</b>, name it <b>Jarvis</b>, then copy it.</li>
+    <li>Go to <b>API keys</b>, click <b>Create key</b>, name it <b>${assistantName()}</b>, then copy it.</li>
     <li>Paste it below and click <b>Save</b>.</li></ol>
     ${pasteBox('ANTHROPIC_API_KEY', 'Claude key', 'It starts with sk-ant-')}
     ${keyError(msg)}
@@ -59,10 +60,10 @@ const GWS_STEPS = `
 
 function googleBody(g) {
   const why = {
-    'google-login': 'Your Google sign-in has expired, so Jarvis can’t see your calendar or email. It’s a quick fix:',
-    'google-permission': 'Jarvis is signed in to Google, but without permission for calendar or email. Sign in again and tick every box:',
+    'google-login': `Your Google sign-in has expired, so ${assistantName()} can’t see your calendar or email. It’s a quick fix:`,
+    'google-permission': `${assistantName()} is signed in to Google, but without permission for calendar or email. Sign in again and tick every box:`,
     unreachable: 'Google didn’t answer just now. Check your internet connection and click Check again. If it keeps happening, sign in again:',
-  }[g] || 'Jarvis reads your calendar and email through Google, on this computer. Sign in once:';
+  }[g] || `${assistantName()} reads your calendar and email through Google, on this computer. Sign in once:`;
   return `
     <p>${why}</p>${GWS_STEPS}
     <div class="btns"><button class="btn primary" data-act="google-check">Check again</button><button class="btn" data-act="google-later">Do this later</button></div>`;
@@ -74,7 +75,7 @@ function voiceBody(v, msg) {
     ${pasteBox('ELEVENLABS_VOICE_ID', 'Voice ID (optional)', 'Leave empty for the default voice')}
     ${keyError(msg)}`;
   if (!v.premium) return `
-    <p>Optional. Jarvis is using your Mac’s built-in voice, which is free. For a more natural voice, paste an ElevenLabs key: create an account at <a href="https://elevenlabs.io" target="_blank" rel="noopener">elevenlabs.io</a>, then copy a key from your profile’s <b>API Keys</b> page.</p>
+    <p>Optional. ${assistantName()} is using your Mac’s built-in voice, which is free. For a more natural voice, paste an ElevenLabs key: create an account at <a href="https://elevenlabs.io" target="_blank" rel="noopener">elevenlabs.io</a>, then copy a key from your profile’s <b>API Keys</b> page.</p>
     ${boxes}
     <div class="btns">${SAVE_KEYS}<button class="btn" data-act="voice-ok">Continue with the built-in voice</button></div>`;
   const why = v.status === 'bad-voice'
@@ -91,7 +92,7 @@ function earsBody(e, msg) {
   const steps = `
     <ol><li>Open <a href="${DEEPGRAM_SIGNUP}" target="_blank" rel="noopener">Deepgram’s sign-up page</a> and create a free account. No card is needed.</li>
     <li>In the <a href="${DEEPGRAM_CONSOLE}" target="_blank" rel="noopener">Deepgram Console</a>, click <b>Settings</b>, then <b>API Keys</b>, then <b>Create a New API Key</b>.</li>
-    <li>Type a name, for example <b>Jarvis</b>, and click <b>Create Key</b>. Copy the key straight away: Deepgram shows it only once.</li>
+    <li>Type a name, for example <b>${assistantName()}</b>, and click <b>Create Key</b>. Copy the key straight away: Deepgram shows it only once.</li>
     <li>Paste it below and click <b>Save</b>.</li></ol>
     ${pasteBox('DEEPGRAM_API_KEY', 'Deepgram key')}
     ${keyError(msg)}`;
@@ -124,24 +125,24 @@ export async function runSetupCheck() {
 
 function micBody(mic) {
   if (mic === 'denied') return `
-    <p>The microphone is blocked, so Jarvis can’t hear you. Typing still works. To allow it:</p>
+    <p>The microphone is blocked, so ${assistantName()} can’t hear you. Typing still works. To allow it:</p>
     <ol><li>Click the small icon at the left of the web address (it looks like two sliders).</li>
     <li>Next to <b>Microphone</b>, choose <b>Allow</b>.</li>
     <li>Reload this page (<kbd class="k">Cmd</kbd> + <kbd class="k">R</kbd>).</li></ol>
     <p class="foot">Still blocked? Open the Apple menu → System Settings → Privacy &amp; Security → Microphone, turn on Google Chrome, then quit and reopen Chrome.</p>
     <div class="btns"><button class="btn primary" data-act="mic-check">Check again</button><button class="btn" data-act="mic-skip">Skip, I’ll type for now</button></div>`;
   return `
-    <p>So you can talk to Jarvis. Chrome will ask you to allow it: click <b>Allow</b>. Jarvis only listens after you press Talk.</p>
+    <p>So you can talk to ${assistantName()}. Chrome will ask you to allow it: click <b>Allow</b>. ${assistantName()} only listens after you press Talk.</p>
     <div class="btns"><button class="btn primary" data-act="mic-allow">Allow microphone</button><button class="btn" data-act="mic-skip">Skip, I’ll type for now</button></div>`;
 }
 
 function safetyBody(showHow) {
   return `
-    <p>Jarvis keeps its own monthly limit (Settings, Spending), but its figures are estimates. As a safety net, also set a hard limit with Anthropic, for example $25, so a mistake can never cost more.</p>
+    <p>${assistantName()} keeps its own monthly limit (Settings, Spending), but its figures are estimates. As a safety net, also set a hard limit with Anthropic, for example $25, so a mistake can never cost more.</p>
     ${showHow ? `<ol><li>Open <a href="${CONSOLE_LIMITS}" target="_blank" rel="noopener">Spend limits in the Anthropic Console</a> and sign in.</li>
       <li>Next to <b>Monthly spend limit</b>, click <b>Adjust limit</b> (or <b>Set limit</b>).</li>
       <li>Enter an amount, for example 25, and save.</li>
-      <li>Anthropic will then refuse requests above that amount, even if Jarvis’s own count is wrong.</li></ol>` : ''}
+      <li>Anthropic will then refuse requests above that amount, even if ${assistantName()}’s own count is wrong.</li></ol>` : ''}
     <div class="btns">${showHow ? '' : '<button class="btn" data-act="safety-how">Show me how</button>'}<button class="btn primary" data-act="safety-done">I’ve done this</button><button class="btn" data-act="safety-later">Remind me later</button></div>`;
 }
 
@@ -194,15 +195,15 @@ export function createSetup({ settings, onDone }) {
       </li>`).join('');
     root.innerHTML = open ? `
       <div class="sheet ticks" role="dialog" aria-labelledby="setupTitle">
-        <h1 id="setupTitle">Let’s get Jarvis ready</h1>
+        <h1 id="setupTitle">Let’s get ${assistantName()} ready</h1>
         <p class="lead">${steps.length} short steps. I’ll tell you exactly what’s missing and how to fix it.</p>
         <ol class="steps">${items}</ol>
       </div>` : `
       <div class="sheet ticks" role="dialog" aria-labelledby="setupTitle">
         <h1 id="setupTitle">You’re all set</h1>
-        <p class="lead">Click Talk or press Space and say hello. Try “What’s on today?” or open <b>Business</b> to let Jarvis read your website.</p>
+        <p class="lead">Click Talk or press Space and say hello. Try “What’s on today?” or open <b>Business</b> to let ${assistantName()} read your website.</p>
         ${checkRowsHtml(checkResult)}
-        <div class="btns"><button class="btn primary" data-act="finish">Start talking to Jarvis</button><button class="btn" data-act="check-setup">Check my setup</button></div>
+        <div class="btns"><button class="btn primary" data-act="finish">Start talking to ${assistantName()}</button><button class="btn" data-act="check-setup">Check my setup</button></div>
       </div>`;
     root.hidden = false;
     const first = root.querySelector('.step.open .btn.primary, [data-act="finish"]');
@@ -226,7 +227,7 @@ export function createSetup({ settings, onDone }) {
       try {
         const res = await fetch('/api/business/owner/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: val('name'), business: val('business') }) });
         msg = res.ok ? '' : 'Please type both your name and your business name.';
-      } catch { msg = 'That didn’t save. Check that Jarvis is still running, then try again.'; }
+      } catch { msg = `That didn’t save. Check that ${assistantName()} is still running, then try again.`; }
       await recheck();
     } else if (act === 'save-keys') {
       const keys = {};
@@ -238,8 +239,8 @@ export function createSetup({ settings, onDone }) {
         const out = await res.json().catch(() => ({}));
         msg = res.ok ? ''
           : out.kind === 'shape' ? `That doesn’t look like ${out.problems.map((p) => `a${/^[AEIOU]/.test(p.label) ? 'n' : ''} ${p.label}`).join(' or ')}. Copy it again, with nothing before or after it, and paste it.`
-            : 'Jarvis couldn’t save that on this computer. Try again; if it keeps happening, restart Jarvis.';
-      } catch { msg = 'That didn’t save. Check that Jarvis is still running, then try again.'; }
+            : `${assistantName()} couldn’t save that on this computer. Try again; if it keeps happening, restart ${assistantName()}.`;
+      } catch { msg = `That didn’t save. Check that ${assistantName()} is still running, then try again.`; }
       // The boxes are emptied whatever happened: the key isn't kept on the page.
       root.querySelectorAll('input[data-key]').forEach((i) => { i.value = ''; });
       if (msg) { render(); return; }
@@ -248,7 +249,7 @@ export function createSetup({ settings, onDone }) {
     else if (act === 'google-later') { settings.set('jarvis.googleLater', '1'); render(); }
     else if (act === 'check-setup') {
       b.disabled = true; b.textContent = 'Checking…';
-      try { checkResult = await runSetupCheck(); } catch { checkResult = { summary: 'I couldn’t run the check. Is Jarvis still running?', rows: [] }; }
+      try { checkResult = await runSetupCheck(); } catch { checkResult = { summary: `I couldn’t run the check. Is ${assistantName()} still running?`, rows: [] }; }
       render();
     }
     else if (act === 'open-env') fetch('/api/open-env', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});

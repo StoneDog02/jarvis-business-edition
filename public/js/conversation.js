@@ -24,6 +24,7 @@
 // The covered acceptance criteria are named next to the code that handles them.
 
 import { cleanForSpeech, createSentenceSplitter, spokenPart, isEndPhrase, endOfTurnWait, turnShape } from './speech-text.js';
+import { spokenName } from './identity.js';
 import { createBargeIn, isEchoAfterSpeech, isEchoTail, isOneWordEcho, BARGE_IN } from './barge-in.js';
 
 export const TIMING = {
@@ -120,7 +121,7 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
 
   /** Queue something for Jarvis to say. */
   function say(text) {
-    const id = mouth.speak(text);
+    const id = mouth.speak(spokenName(text));   // same length, so interruption maths holds
     sounds.add(id);
     syncEar();
     return id;

@@ -23,10 +23,10 @@ const when = (input) => ({
   inMinutes: given(input.in_minutes),
 });
 const fail = (result) => ({ result, needsReply: true, isError: true });
-const said = (line) => `Done. Jarvis has already said this to the owner: "${line}" Don't repeat it; add nothing, or a few words at most.`;
+const said = (line) => `Done. The app has already said this to the owner: "${line}" Don't repeat it; add nothing, or a few words at most.`;
 
 const WHEN_PROPS = {
-  date: { type: 'string', description: 'The day, YYYY-MM-DD, only if they named one ("tomorrow", "on Monday"); otherwise "", and Jarvis picks today, or tomorrow if that time has already passed.' },
+  date: { type: 'string', description: 'The day, YYYY-MM-DD, only if they named one ("tomorrow", "on Monday"); otherwise "", and the app picks today, or tomorrow if that time has already passed.' },
   time: { type: 'string', description: 'The clock time, HH:MM, 24-hour. "At 4" means 16:00 unless they say morning or am. "" when in_minutes is used.' },
   in_minutes: { type: 'integer', description: 'For "in 20 minutes": the number of minutes from now. Otherwise 0.' },
 };
@@ -34,9 +34,9 @@ const WHEN_PROPS = {
 export const setReminderTool = {
   definition: {
     name: 'set_reminder',
-    description: 'Set one of Jarvis\'s own reminders on this computer, for "remind me at 4 to call Mum", "remind me in 20 minutes to check the oven" '
+    description: 'Set one of the app\'s own reminders on this computer, for "remind me at 4 to call Mum", "remind me in 20 minutes to check the oven" '
       + 'or "remind me tomorrow at 9 to pay the rent". No approval is needed. Call it straight away, without saying anything first: '
-      + 'Jarvis says the exact time and text back to them itself, so don\'t repeat them.',
+      + 'The app says the exact time and text back to them itself, so don\'t repeat them.',
     strict: true,
     input_schema: {
       type: 'object',
@@ -75,7 +75,7 @@ export const listRemindersTool = {
     const open = reminders.open();
     if (!open.length) return { result: 'The owner has no reminders coming up. Tell them so in one short sentence.', needsReply: true };
     // Their own words, set by them: no markers needed, but still one line each.
-    const lines = open.map((r) => `- ${r.id}: ${shownText(r.text)}${labelOf(r.scope) ? ` [${labelOf(r.scope)}]` : ''}, ${whenLabel(r.state === 'snoozed' ? r.snoozeUntil : r.dueAt, t)}${r.state === 'snoozed' ? ' (snoozed)' : r.state === 'showing' ? ' (on screen now)' : r.state === 'missed' ? ' (missed while Jarvis was closed)' : ''}`);
+    const lines = open.map((r) => `- ${r.id}: ${shownText(r.text)}${labelOf(r.scope) ? ` [${labelOf(r.scope)}]` : ''}, ${whenLabel(r.state === 'snoozed' ? r.snoozeUntil : r.dueAt, t)}${r.state === 'snoozed' ? ' (snoozed)' : r.state === 'showing' ? ' (on screen now)' : r.state === 'missed' ? ' (missed while the app was closed)' : ''}`);
     return { result: `${open.length} reminder${open.length === 1 ? '' : 's'} (times 24-hour; say them naturally; the name in square brackets is the workspace it was set in; the ids are only for change_reminder and cancel_reminder):\n${lines.join('\n')}`, needsReply: true };
   },
 };
@@ -85,7 +85,7 @@ export const changeReminderTool = {
     name: 'change_reminder',
     description: 'Change a reminder\'s time or text, for "move the rent one to 10". Find it first with list_reminders and pass its id. '
       + 'Give only what changes, and "" (or 0 for in_minutes) for the rest (with date "", the day stays the same). Call it without saying anything first: '
-      + 'Jarvis says the new time and text itself.',
+      + 'The app says the new time and text itself.',
     strict: true,
     input_schema: {
       type: 'object',
@@ -127,7 +127,7 @@ export const cancelReminderTool = {
     name: 'cancel_reminder',
     description: 'Cancel (delete) a reminder, for "cancel the Mum reminder". Never for one they say they have done: that is resolve_reminder. '
       + 'Find it first with list_reminders and pass its id. '
-      + 'Call it without saying anything first: Jarvis says which one it cancelled.',
+      + 'Call it without saying anything first: The app says which one it cancelled.',
     strict: true,
     input_schema: {
       type: 'object',
@@ -149,9 +149,9 @@ export const resolveReminderTool = {
   definition: {
     name: 'resolve_reminder',
     description: 'Mark a reminder done, for "I\'ve done the rent one", "I finished that reminder" or "mark the Brian reminder done"; or clear it '
-      + 'without saying it was done, for "dismiss the rent reminder". Jarvis works out which one from their words and only acts when it is '
+      + 'without saying it was done, for "dismiss the rent reminder". The app works out which one from their words and only acts when it is '
       + 'certain; otherwise you get the choices to ask them about, and you call this again with their answer. No need to list reminders first. '
-      + 'Call it without saying anything first: Jarvis says what it did.',
+      + 'Call it without saying anything first: The app says what it did.',
     strict: true,
     input_schema: {
       type: 'object',

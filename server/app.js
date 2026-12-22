@@ -2,6 +2,7 @@
 // Keys stay here; the browser only ever learns whether a key is present and working.
 
 import { cutText } from './text.js';
+import { setIdentity, assistantName, assistantFullName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -60,6 +61,13 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8',
 };
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+/** index.html with the assistant's saved name in place of its {{...}} markers. */
+function withIdentity(html) {
+  const values = { assistantName: assistantName(), assistantFullName: assistantFullName() };
+  return html.replace(/\{\{(assistantName|assistantFullName)\}\}/g, (_, k) => values[k].replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]));
+}
 
 /** Settings = the shell environment plus projects/jarvis/.env (re-read on "Check again"). */
 export function readSettings(envPath = path.join(PROJECT_DIR, '.env')) {
@@ -176,6 +184,7 @@ export function createApp({
   // Feature 9: () => the help link's web address ('' hides it). From business-edition.json.
   helpUrl = () => readHelpUrl(),
 } = {}) {
+  setIdentity(alertSettings.get());
   let services = null;
   function reload() {
     const config = loadSettings();
@@ -633,7 +642,7 @@ export function createApp({
     fs.readFile(file, (err, data) => {
       if (err) { send(res, 404, { error: 'not found' }); return; }
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-      res.end(data);
+      res.end(rel === 'index.html' ? withIdentity(data.toString('utf8')) : data);
     });
   }
 
@@ -691,7 +700,7 @@ export function createApp({
     if (!meta.conversationId) meta.conversationId = memory.newConversationId();
     const saved = keep(() => memory.addTurn(meta.conversationId, { role: 'user', text }));   // saved on the Mac (AC-17)
     // What happened on a card since their last message (a click, a timeout) travels with this one.
-    const notes = (meta.actionNotes || []).splice(0).map((n) => `(Note for Jarvis, from the approval card: ${n})`);
+    const notes = (meta.actionNotes || []).splice(0).map((n) => `(Note for the assistant, from the approval card: ${n})`);
     const replyId = convo.begin(text, [nowNote(), ...notes].join('\n'), saved);
     const messages = convo.toMessages();
     const abort = new AbortController();
@@ -735,7 +744,7 @@ export function createApp({
         const tool = findTool(name);
         if (!tool) return { result: `There is no tool called ${name}.`, needsReply: true, isError: true };
         if (combinedFrom.size && COPIES.includes(name)) {
-          return { result: 'Not done: another workspace’s calendar was read in this reply, and Jarvis doesn’t copy that into notes, reminders or emails. Tell the owner: "Ask me that again as its own request."', needsReply: true, isError: true };
+          return { result: 'Not done: another workspace’s calendar was read in this reply, and the app doesn’t copy that into notes, reminders or emails. Tell the owner: "Ask me that again as its own request."', needsReply: true, isError: true };
         }
         if (tool.lookup) emit({ type: 'lookup', what: tool.lookup, quiet: !written.trim() });
         // Tools get the Google reader, a way to put up a card, and the Activity record to read:
@@ -1188,6 +1197,7 @@ export function createApp({
           }
           case '/api/settings/set': {
             const out = alertSettings.set(body.changes && typeof body.changes === 'object' ? body.changes : {});
+            setIdentity(alertSettings.get());
             send(res, out.ok ? 200 : 400, { ...out, spend: spend.view() });
             return;
           }

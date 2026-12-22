@@ -1,6 +1,7 @@
 // What needs attention, as both Home and the Attention page read it: the same list, order and count,
 // and what each thing's buttons do. Pure, so it is tested in Node (test/attention.test.js).
 
+import { assistantName } from './identity.js';
 export const FILTERS = [
   ['all', 'All'], ['approval', 'Approvals'], ['reminder', 'Reminders'], ['enquiry', 'Enquiries'], ['issue', 'Issues'],
 ];
@@ -16,7 +17,7 @@ export const filterOf = (type) => (['approval', 'reminder', 'enquiry'].includes(
  */
 export function attentionList(attention, claude) {
   const items = [...(attention?.items || [])];
-  if (claude && claude !== 'ok') items.unshift({ id: 'claude', type: 'claude', level: 'now', detail: 'Claude', title: 'Jarvis can’t reach Claude with this key.', here: true });
+  if (claude && claude !== 'ok') items.unshift({ id: 'claude', type: 'claude', level: 'now', detail: 'Claude', title: `${assistantName()} can’t reach Claude with this key.`, here: true });
   return items;
 }
 

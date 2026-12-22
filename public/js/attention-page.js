@@ -3,6 +3,7 @@
 // "Check mail now" does, and only when pressed. There are no approve buttons here: "Review" takes
 // you to the approval card in Jarvis's panel.
 
+import { assistantName } from './identity.js';
 import { el, button, tagFor } from './day-rows.js';
 import { pageHead, contextName } from './page-frame.js';
 import { RESTART_MESSAGE } from './dashboard-data.js';
@@ -10,7 +11,7 @@ import { FILTERS, GROUPS, filterOf, attentionList, actionsFor, ageText, ago } fr
 
 const EMPTY = {
   all: ['Nothing needs you right now', 'Approvals, overdue reminders, enquiries, and sign-in or website problems show up here.'],
-  approval: ['No approvals waiting', 'When Jarvis wants to send or change something, it asks first and is listed here.'],
+  approval: ['No approvals waiting', `When ${assistantName()} wants to send or change something, it asks first and is listed here.`],
   reminder: ['No overdue reminders', 'A reminder appears here once its time has come, until you mark it done.'],
   enquiry: ['No enquiries waiting', 'Customer enquiries that are urgent, or unanswered for over a day, show up here.'],
   issue: ['No problems', 'Google sign-in, website and connection problems show up here.'],
@@ -62,7 +63,7 @@ export function createAttentionPage({ root, data, claude, act, check, blocked = 
     problem = '';
     busy.add(item.id);
     render();
-    const out = await Promise.resolve(act(name, item)).catch(() => 'Jarvis didn’t answer. Try again in a moment.');
+    const out = await Promise.resolve(act(name, item)).catch(() => `${assistantName()} didn’t answer. Try again in a moment.`);
     busy.delete(item.id);
     problem = typeof out === 'string' ? out : '';
     render();
@@ -112,7 +113,7 @@ export function createAttentionPage({ root, data, claude, act, check, blocked = 
     const right = el('div', 'attchecknow');
     const b = button('btn', checking ? 'Checking mail…' : 'Check mail now', async () => {
       checking = true; problem = ''; render();
-      const out = await Promise.resolve(check()).catch(() => 'Jarvis didn’t answer. Try again in a moment.');
+      const out = await Promise.resolve(check()).catch(() => `${assistantName()} didn’t answer. Try again in a moment.`);
       checking = false;
       problem = typeof out === 'string' ? out : '';
       render();

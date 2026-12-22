@@ -4,6 +4,7 @@
 // Opened from "Activity" in the controls bar; Esc or Close goes back.
 // The row wording (title, how, tag) comes from the server (server/activity.js activityRow).
 
+import { assistantName } from './identity.js';
 import { pageHead, contextName } from './page-frame.js';
 
 
@@ -57,7 +58,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'actTitle');
   const frame = pageHead({ title: 'Activity', titleId: 'actTitle', everywhere: true, onClose: () => close() });
-  const lead = el('p', 'lead', 'Everything Jarvis has done, or was asked to do and didn’t. Stored only on this Mac.');
+  const lead = el('p', 'lead', `Everything ${assistantName()} has done, or was asked to do and didn’t. Stored only on this Mac.`);
   const tabs = el('div', 'mtabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Show');
   const tabButtons = FILTERS.map(([key, label]) => {
     const b = button(label, 'mtab', () => { filter = key; shown = PAGE; render(); });
@@ -82,7 +83,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     content.textContent = '';
     if (!rows.length) {
       const empty = el('div', 'mempty');
-      empty.append(el('h3', '', 'Nothing yet'), el('div', '', 'When Jarvis sends, books or changes anything for you, it will be listed here, along with anything you cancelled.'));
+      empty.append(el('h3', '', 'Nothing yet'), el('div', '', `When ${assistantName()} sends, books or changes anything for you, it will be listed here, along with anything you cancelled.`));
       content.appendChild(empty);
       return;
     }
@@ -90,7 +91,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     const picked = rows.filter(test);
     if (!picked.length) {
       const empty = el('div', 'mempty');
-      empty.append(el('h3', '', 'Nothing here'), el('div', '', filter === 'failed' ? 'Everything Jarvis tried has worked.' : 'Nothing in this list yet.'),
+      empty.append(el('h3', '', 'Nothing here'), el('div', '', filter === 'failed' ? `Everything ${assistantName()} tried has worked.` : 'Nothing in this list yet.'),
         button('Show all', 'btn xs', () => { filter = 'all'; render(); }));
       content.appendChild(empty);
       return;

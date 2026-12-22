@@ -1,12 +1,13 @@
 // What Home and the Agenda page show, read once and shared by both. Reminders, the agenda and
 // "needs attention" are asked for separately, so a slow Google never holds up the rest.
 
+import { assistantName } from './identity.js';
 const REFRESH_MS = 60_000;
 /**
  * The page's files are read fresh from disk, but the server keeps the code it started with. After
  * an update, a server that hasn't been restarted answers the new requests with "not found".
  */
-export const RESTART_MESSAGE = 'Jarvis was updated and needs a restart to show this. Stop it, start it again, then reload.';
+export const RESTART_MESSAGE = `${assistantName()} was updated and needs a restart to show this. Stop it, start it again, then reload.`;
 
 /**
  * @param reminders () => Promise of { coming, earlier } or { error }

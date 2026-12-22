@@ -14,7 +14,7 @@
 export const MAX_TURNS = 60;
 
 export const INTERRUPTED_NOTE =
-  '(Note for Jarvis: The owner started talking over your last reply, so you stopped. ' +
+  '(Note for the assistant: The owner started talking over your last reply, so you stopped. ' +
   'Only the words shown in your last reply were actually said out loud; nothing after them was heard.)';
 
 export function createConversation() {

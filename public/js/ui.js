@@ -2,6 +2,7 @@
 // the panel (open or rail), approval cards, notices and toasts. Wording comes from docs/design-notes.md
 // and docs/wireframes/errors.html.
 
+import { assistantName } from './identity.js';
 import { contextName } from './page-frame.js';
 import { MODES, nextMode } from './chat-mode.js';
 import { lookFor } from './orb.js';
@@ -57,15 +58,15 @@ function noticeContent(kind, data = {}) {
       text: 'You’re offline. I can’t reach my brain without the internet. I’ll reconnect by myself as soon as the internet is back.',
       buttons: [] };
     case 'slow': return {
-      who: 'Jarvis', text: 'This is taking longer than usual. The service seems slow right now.',
+      who: `${assistantName()}`, text: 'This is taking longer than usual. The service seems slow right now.',
       buttons: [['Try again', 'retry'], ['Keep waiting', 'wait']] };
     case 'error': return {
-      who: 'Jarvis',
+      who: `${assistantName()}`,
       text: data.repeated ? 'Claude seems to be having trouble. Try again in a few minutes.'
         : 'Sorry, I couldn’t get an answer just now. Claude’s service had a problem on its side. Nothing was lost.',
       buttons: [['Try again', 'retry']] };
     case 'limit': return {
-      who: 'Jarvis',
+      who: `${assistantName()}`,
       text: 'Your monthly spend limit in the Anthropic Console has been reached, so I can’t answer right now. To carry on, raise the limit in the Console (Settings, then Spend limits).',
       buttons: [['Dismiss', 'dismiss']], amber: true };
     // Step 4b (AC-46): the monthly limit is reached; data is the server's spending view.
@@ -101,7 +102,7 @@ function noticeContent(kind, data = {}) {
       buttons: [['Open Google settings', 'google-open'], ['Check again', 'google-check'], ['Dismiss', 'dismiss']], amber: true };
     case 'google-permission': return {
       title: 'Google permission needed',
-      text: 'Google hasn’t given Jarvis permission to do that, so nothing was sent or changed. Open Google settings, click Reconnect, and tick every box Google shows. Then ask me again.',
+      text: `Google hasn’t given ${assistantName()} permission to do that, so nothing was sent or changed. Open Google settings, click Reconnect, and tick every box Google shows. Then ask me again.`,
       buttons: [['Open Google settings', 'google-open'], ['Check again', 'google-check'], ['Dismiss', 'dismiss']], amber: true };
     case 'voice-in': return {
       text: 'I couldn’t hear that. The listening service had a problem. Try again, or type your message.',
@@ -151,7 +152,7 @@ export function createUI({ engine, stage, settings, onAction }) {
     // While Jarvis speaks, the button (and Space) interrupts it and listens: it reads "Talk".
     const interrupting = state === 'speaking' && !settings.muted;
     talk.textContent = offline ? 'Talk' : interrupting ? 'Talk' : (on ? 'End' : (micProblem ? 'Mic off' : 'Talk'));
-    talk.setAttribute('aria-label', interrupting ? 'Interrupt Jarvis and talk' : on ? 'End conversation' : 'Talk to Jarvis');
+    talk.setAttribute('aria-label', interrupting ? `Interrupt ${assistantName()} and talk` : on ? 'End conversation' : `Talk to ${assistantName()}`);
     $('hint').textContent = offline ? 'Talking and typing come back when you’re online'
       : micProblem === 'blocked' ? 'Microphone blocked · typing still works'
       : micProblem === 'none' ? 'No microphone · typing still works'
@@ -283,7 +284,7 @@ export function createUI({ engine, stage, settings, onAction }) {
         tick(row, 'passage', p.id, ticked);
         const body = el('div', 'fpass');
         body.appendChild(el('div', 'small dim', dayLabel(p.startedAt)));
-        for (const line of p.lines) body.appendChild(el('div', 'small', `${line.role === 'user' ? 'You' : 'Jarvis'}: ${line.text}`));
+        for (const line of p.lines) body.appendChild(el('div', 'small', `${line.role === 'user' ? 'You' : `${assistantName()}`}: ${line.text}`));
         row.appendChild(body);
         box.appendChild(row);
       }
@@ -508,7 +509,7 @@ export function createUI({ engine, stage, settings, onAction }) {
   // ---------------------------------------------------------------- transcript and caption
   function scrollDown() { tx.scrollTop = tx.scrollHeight; }
   function setCaption(who, text, live) {
-    $('capWho').textContent = who === 'you' ? 'You' : (who === 'jarvis' ? 'Jarvis' : 'Note');
+    $('capWho').textContent = who === 'you' ? 'You' : (who === 'jarvis' ? `${assistantName()}` : 'Note');
     const c = $('capText');
     c.textContent = text;
     c.className = 'line' + (live ? ' live' : '');
@@ -562,7 +563,7 @@ export function createUI({ engine, stage, settings, onAction }) {
     jarvisBegin() {
       clearWelcome();
       const e = el('div', 'jv');
-      e.appendChild(el('div', 'who mono', 'Jarvis'));
+      e.appendChild(el('div', 'who mono', `${assistantName()}`));
       const t = el('span', 't', '');
       e.appendChild(t);
       tx.appendChild(e); scrollDown();
@@ -662,7 +663,7 @@ export function createUI({ engine, stage, settings, onAction }) {
     welcome(examples) {
       if (tx.querySelector('.you, .jv')) return;
       const w = el('div', 'welcome');
-      w.appendChild(el('p', '', 'Hi, I’m Jarvis. What would you like to work on?'));
+      w.appendChild(el('p', '', `Hi, I’m ${assistantName()}. What would you like to work on?`));
       const row = el('div', 'btns');
       for (const ex of examples) {
         const b = el('button', 'btn xs', ex);

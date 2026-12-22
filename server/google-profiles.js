@@ -16,6 +16,7 @@
 //
 // Nothing here logs what gws printed, sign-in addresses or folder names: only kinds and codes.
 
+import { assistantName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -52,7 +53,7 @@ export function createGoogleProfiles({ root = null, defaultDir = () => '', works
   if (file) {
     try { state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch (err) {
       // Never guess: with a damaged list, every scope but Personal could silently change account.
-      if (err.code !== 'ENOENT') throw new Error('business-data/google/profiles.json could not be read, so Jarvis can’t tell which Google account each workspace uses. Move that file aside, start Jarvis, and choose the accounts again.');
+      if (err.code !== 'ENOENT') throw new Error(`business-data/google/profiles.json could not be read, so ${assistantName()} can’t tell which Google account each workspace uses. Move that file aside, start ${assistantName()}, and choose the accounts again.`);
     }
     // A sign-in interrupted by a crash leaves nothing behind.
     fs.rmSync(signIns, { recursive: true, force: true });

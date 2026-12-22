@@ -6,6 +6,7 @@
  * @param local    { mic: 'granted'|'denied'|'prompt'|'unknown', micSkipped, voiceAck, earsAck, safety: 'done'|'later'|'' }
  * @returns [{ id, title, word, done, blocking }]  word is the status shown on screen (never colour alone)
  */
+import { assistantName } from './identity.js';
 export function setupSteps(status, local) {
   const c = status?.claude || 'missing';
   const v = status?.voice || { premium: false, status: 'missing' };
@@ -33,7 +34,7 @@ export function setupSteps(status, local) {
     ...ownerStep,
     { id: 'claude', title: 'Claude key', word: claudeWord, done: c === 'ok', blocking: c !== 'ok' && c !== 'unreachable' },
     ...googleStep,
-    { id: 'voice', title: 'Jarvis’s voice', word: voiceWord, done: voiceDone, blocking: false },
+    { id: 'voice', title: `${assistantName()}’s voice`, word: voiceWord, done: voiceDone, blocking: false },
     { id: 'mic', title: 'Microphone', word: micWord, done: micDone, blocking: false },
   ];
   // Natural listening (Deepgram Flux, optional), shown when the server reports it.

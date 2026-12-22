@@ -1,6 +1,7 @@
 // Two tabs on the Business (or Workspace) page: this workspace's instructions, and the global
 // profile that goes with the owner into every workspace.
 
+import { assistantName } from './identity.js';
 const post = async (path, body = {}) => {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return { ok: res.ok, ...await res.json() };
@@ -15,7 +16,7 @@ export function createInstructionsTab({ scope }) {
     render(_s, { esc }) {
       const d = st.data || {};
       return `
-        <p class="lead">How Jarvis should behave in <b>${esc(d.label)}</b>. Used only here${d.parent ? '' : ' (a project also gets its workspace’s instructions)'}.</p>
+        <p class="lead">How ${assistantName()} should behave in <b>${esc(d.label)}</b>. Used only here${d.parent ? '' : ' (a project also gets its workspace’s instructions)'}.</p>
         ${d.inherited ? `<p class="note"><b>Also applies, from ${esc(d.parent)}:</b><br>${esc(d.inherited).replace(/\n/g, '<br>')}</p>` : ''}
         <label class="fld"><span>Instructions</span><textarea data-instructions rows="8" maxlength="4000" placeholder="For example: Keep answers short. Prices are quoted without tax.">${esc(d.instructions)}</textarea></label>
         ${st.msg ? `<p class="${st.ok ? 'ok' : 'err'}" role="status">${esc(st.msg)}</p>` : ''}
@@ -46,7 +47,7 @@ export function createProfileTab() {
     },
     render(_s, { esc }) {
       return `
-        <p class="lead">What’s true about you everywhere. Jarvis uses this in <b>every</b> workspace, so keep private things in Personal instead. Nothing is added here unless you type it.</p>
+        <p class="lead">What’s true about you everywhere. ${assistantName()} uses this in <b>every</b> workspace, so keep private things in Personal instead. Nothing is added here unless you type it.</p>
         <label class="fld"><span>Your name</span><input data-profile="name" maxlength="80" value="${esc(st.profile.name)}"></label>
         ${st.fields.map((f) => `<label class="fld"><span>${esc(f.title)}</span>${f.id === 'timezone'
     ? `<input data-profile="${f.id}" maxlength="80" value="${esc(st.profile[f.id])}">`

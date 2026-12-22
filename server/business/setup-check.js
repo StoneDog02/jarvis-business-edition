@@ -2,6 +2,7 @@
 // Every outside call is passed in, so the tests (and test mode) use stand-ins, never real keys.
 // Results carry only a status word and a plain sentence: never a key, never technical text.
 
+import { assistantName } from '../../public/js/identity.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { modelOptions } from '../brain.js';
 
@@ -82,7 +83,7 @@ const WORDS = {
     unreachable: 'Claude: couldn’t be reached. Check the internet connection, then try again in a few minutes.',
   },
   google: {
-    ok: 'Google: connected. Jarvis can read your calendar and email.',
+    get ok() { return `Google: connected. ${assistantName()} can read your calendar and email.`; },
     'google-login': 'Google: signed out. Follow the Google steps below to sign in again.',
     'google-permission': 'Google: connected, but permission is missing for calendar or email. Sign in again and tick every box Google shows.',
     'google-missing': 'Google: not set up yet. Follow the Google steps below.',
@@ -139,7 +140,7 @@ export async function checkSetup(config, checks) {
   return {
     ready,
     rows,
-    summary: ready ? 'Everything Jarvis needs is working.' : 'Something needs fixing before Jarvis can do everything. See the lines marked “Needs fixing”.',
+    summary: ready ? `Everything ${assistantName()} needs is working.` : `Something needs fixing before ${assistantName()} can do everything. See the lines marked “Needs fixing”.`,
   };
 }
 

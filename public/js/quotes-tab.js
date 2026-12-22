@@ -2,13 +2,14 @@
 // your own prices (About your business), you check and change it, then copy it or save it to
 // Google Drive. Saving to Drive shows an approval card first; nothing is shared or sent.
 
+import { assistantName } from './identity.js';
 const QUOTE_ERRORS = {
   missing: 'Type the customer’s name and what the job is first.',
   email: 'That email address doesn’t look right. Check it, or leave it empty.',
-  unreadable: 'Jarvis couldn’t draft that one. Try describing the job a little differently.',
+  unreadable: `${assistantName()} couldn’t draft that one. Try describing the job a little differently.`,
   gone: 'That quote is no longer here.',
   empty: 'Add at least one line with a price first.',
-  busy: 'Jarvis is busy finishing another approval. Try again in a moment.',
+  busy: `${assistantName()} is busy finishing another approval. Try again in a moment.`,
 };
 
 export const money = (cur, n) => `${cur}${(Math.round(n * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -56,7 +57,7 @@ export function createQuotesTab({ sessionId, onCards }) {
           <span class="spacer"></span>
           <button type="button" class="btn dangerq" data-act="q-remove">Delete quote</button>
         </div>
-        <p class="foot">Totals are added up by Jarvis, not guessed. Save to Google Drive shows an approval card first; the new Doc is private to you.</p>
+        <p class="foot">Totals are added up by ${assistantName()}, not guessed. Save to Google Drive shows an approval card first; the new Doc is private to you.</p>
       </div>`;
   }
 
@@ -81,7 +82,7 @@ export function createQuotesTab({ sessionId, onCards }) {
       const { esc } = api;
       const t = st.template || { currency: '£', terms: '', closing: '' };
       return `
-        <p class="lead">Describe the job and Jarvis drafts a quote from your own prices on the About your business page. Check it, change anything, then copy it or save it to Google Drive.</p>
+        <p class="lead">Describe the job and ${assistantName()} drafts a quote from your own prices on the About your business page. Check it, change anything, then copy it or save it to Google Drive.</p>
         <div class="qnew">
           <div class="keygrid">
             <label class="fld"><span>Customer’s name</span><input data-q="customer" autocomplete="off"></label>

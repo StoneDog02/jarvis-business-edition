@@ -2,6 +2,7 @@
 // checks and the Settings wording. Pure, so it is tested in Node (tests/spend.test.js).
 // The numbers and the chip's words come from the server (server/spend.js).
 
+import { assistantName } from './identity.js';
 export const LIMIT_MIN = 1;
 export const LIMIT_MAX = 500;
 export const LIMIT_ERROR = 'Enter an amount between $1 and $500.';
@@ -30,11 +31,11 @@ export function checkLimit(text) {
 
 /** "Jarvis warns you at 80% ($24) and pauses paid requests at $30. You've used $20.00 so far this month." */
 export function limitHint(limit, used) {
-  return `Jarvis warns you at 80% (${money(Math.round(limit * 80) / 100)}) and pauses paid requests at ${money(limit)}. You’ve used ${money(used)} so far this month.`;
+  return `${assistantName()} warns you at 80% (${money(Math.round(limit * 80) / 100)}) and pauses paid requests at ${money(limit)}. You’ve used ${money(used)} so far this month.`;
 }
 
 /** The read-only safety cap line (AC-47), with the real number. */
-export const safetyCapText = (n) => `If one request needs more than ${n} steps, Jarvis stops and asks you first.`;
+export const safetyCapText = (n) => `If one request needs more than ${n} steps, ${assistantName()} stops and asks you first.`;
 
 /** "Continuing this month anyway since 18 Dec, 14:05." */
 export function overrideText(at) {
@@ -48,7 +49,7 @@ export const CONSOLE_STEPS = [
   'In Chrome, go to platform.claude.com and sign in to the Anthropic Console.',
   'Open the Spend limits page (its address is platform.claude.com/spending/spend-limits).',
   'Next to Monthly spend limit, click Adjust limit (or Set limit).',
-  'Enter an amount a little above Jarvis’s own limit, for example 25, and save. Anthropic then refuses requests above it, even if Jarvis’s count is wrong.',
+  `Enter an amount a little above ${assistantName()}’s own limit, for example 25, and save. Anthropic then refuses requests above it, even if ${assistantName()}’s count is wrong.`,
 ];
 
 /**

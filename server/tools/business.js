@@ -7,7 +7,7 @@ import { markEmail } from './google.js';
 export const enquiriesTool = {
   definition: {
     name: 'enquiries',
-    description: 'The customer enquiries Jarvis found in the owner\'s inbox in the last two weeks (website contact-form emails included), '
+    description: 'The customer enquiries the app found in the owner\'s inbox in the last two weeks (website contact-form emails included), '
       + 'for "any new enquiries?", "any leads?" or "who do I need to get back to?". Shows which are waiting over a day. Draft replies are on '
       + 'the Business page, Leads tab: to reply, point them there (sending always goes through an approval card).',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },

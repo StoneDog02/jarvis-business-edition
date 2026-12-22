@@ -2,14 +2,15 @@
 // waiting over a day first, each with a reply Jarvis can draft in the business's voice. "Send…"
 // only puts the usual approval card up under Jarvis: nothing is sent until the owner approves it.
 
+import { assistantName } from './identity.js';
 const LEAD_ERRORS = {
-  'google-login': 'Jarvis can’t see your email: the Google sign-in has expired. Open the Setup tab for the steps.',
-  'google-permission': 'Google hasn’t given Jarvis permission to read your email. Sign in to Google again and tick every box.',
+  'google-login': `${assistantName()} can’t see your email: the Google sign-in has expired. Open the Setup tab for the steps.`,
+  'google-permission': `Google hasn’t given ${assistantName()} permission to read your email. Sign in to Google again and tick every box.`,
   'google-missing': 'Google isn’t set up yet. Open the Setup tab for the steps.',
   'google-error': 'Google didn’t answer just now. Try again in a minute.',
   gone: 'That enquiry is no longer in the list.',
-  'no-address': 'Jarvis couldn’t find an email address to reply to for this one. Reply from Gmail instead.',
-  card: 'Jarvis couldn’t prepare that email. Try again, or reply from Gmail.',
+  'no-address': `${assistantName()} couldn’t find an email address to reply to for this one. Reply from Gmail instead.`,
+  card: `${assistantName()} couldn’t prepare that email. Try again, or reply from Gmail.`,
 };
 
 function ago(ms, now = Date.now()) {
@@ -46,7 +47,7 @@ export function createLeadsTab({ sessionId, onCards }) {
       const { esc } = api;
       const v = st.view || { items: [] };
       const head = `
-        <p class="lead">Enquiries Jarvis found in your inbox in the last two weeks, including messages from your website’s contact form. Jarvis drafts replies in your voice; nothing is sent until you approve it.</p>
+        <p class="lead">Enquiries ${assistantName()} found in your inbox in the last two weeks, including messages from your website’s contact form. ${assistantName()} drafts replies in your voice; nothing is sent until you approve it.</p>
         <div class="btns"><button type="button" class="btn" data-act="leads-refresh"${st.busy ? ' disabled' : ''}>${st.busy ? 'Checking your inbox…' : 'Check again'}</button>
         ${v.checkedAt ? `<span class="foot">Checked ${esc(ago(v.checkedAt))}.</span>` : ''}</div>
         ${st.msg ? `<p class="err" role="status">${esc(st.msg)}</p>` : ''}`;

@@ -8,6 +8,7 @@
 //
 // Without a root (the tests), everything stays in working memory.
 
+import { assistantName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -116,7 +117,7 @@ export function activityRow(e) {
       break;
     }
     case 'failed': how = `${approved} · ${FAILED_SHORT[e.failure] || FAILED_SHORT.error} ${nothing}`; break;
-    case 'unknown': how = `${approved} · couldn’t tell whether it went through, so Jarvis didn’t try again`; break;
+    case 'unknown': how = `${approved} · couldn’t tell whether it went through, so ${assistantName()} didn’t try again`; break;
     case 'cancelled': {
       const c = e.cancel || {};
       if (c.reason === 'timeout') how = `No answer for 5 minutes · ${nothing}`;
