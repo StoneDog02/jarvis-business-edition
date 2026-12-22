@@ -3,6 +3,8 @@
 // ones. Stored only on this Mac (data/reminders/). Opened from "Reminders" in the controls bar;
 // Esc or Close goes back. The same works by voice ("move the rent one to 10").
 
+import { pageHead, contextName } from './page-frame.js';
+
 export const CHANGE_ERRORS = {
   past: 'That time has already passed. Pick a later time.',
   'clock-change': 'That time doesn’t exist that day, because the clocks go forward. Pick another time.',
@@ -42,9 +44,7 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
   const sheet = el('div', 'sheet ticks rempage');
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'remTitle');
-  const head = el('div', 'mhead');
-  const title = el('h1', '', 'Reminders'); title.id = 'remTitle';
-  head.append(title, el('span', 'spacer'), button('Close', 'iconbtn', () => close()));
+  const frame = pageHead({ title: 'Reminders', titleId: 'remTitle', everywhere: true, onClose: () => close() });
   const content = el('div', 'mcontent');
   content.setAttribute('aria-live', 'polite');
   const toasts = el('div', 'mtoasts');
@@ -52,7 +52,7 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
   const filter = el('select', 'rfilter');
   filter.setAttribute('aria-label', 'Show reminders from');
   filter.addEventListener('change', () => { only = filter.value; editing = null; render(); });
-  sheet.append(head, filter, content, foot, toasts);
+  sheet.append(frame.head, filter, content, foot, toasts);
   root.appendChild(sheet);
 
   document.addEventListener('keydown', (e) => {
@@ -72,6 +72,7 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
     }
     filter.value = only;
     filter.hidden = !contexts.length;
+    frame.chip.textContent = contextName(only) || 'All workspaces';   // says what the list is showing
     const shown = (rows) => (only ? rows.filter((r) => r.context === only) : rows);
     if (!lists.coming.length && !lists.earlier.length) {
       const empty = el('div', 'mempty');
@@ -159,8 +160,7 @@ export function createRemindersPage({ root, api, onClose = () => {} }) {
     opener = document.activeElement;
     editing = null;
     root.hidden = false;
-    title.tabIndex = -1;
-    title.focus();
+    frame.show();
     await refresh();
   }
   function close() {

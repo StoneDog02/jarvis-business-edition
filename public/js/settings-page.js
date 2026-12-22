@@ -6,6 +6,7 @@
 // live elsewhere for now. In test mode only, a "Test clock" section moves Jarvis's "now" to try the
 // brief and reminders, and "Test spend" pretends an amount was spent.
 
+import { pageHead } from './page-frame.js';
 import { notificationStatus } from './alert-notes.js';
 import { askNotifications } from './alerts.js';
 import { money, checkLimit, limitHint, safetyCapText, overrideText, CONSOLE_STEPS, LIMIT_MAX } from './spend-notes.js';
@@ -33,15 +34,14 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
   let opener = null;
   let editLimit = false;   // the limit box is open ("Change limit", or "Raise the limit")
   let showHow = false;     // the Anthropic Console steps are showing
+  let advanced = false;    // the Advanced section is open (kept while the page redraws)
   const sheet = el('div', 'sheet ticks setpage');
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'setTitle');
-  const head = el('div', 'mhead');
-  const title = el('h1', '', 'Settings'); title.id = 'setTitle';
-  head.append(title, el('span', 'spacer'), button('Close', 'iconbtn', () => close()));
+  const frame = pageHead({ title: 'Settings', titleId: 'setTitle', everywhere: true, onClose: () => close() });
   const content = el('div', 'mcontent');
   const foot = el('p', 'foot', 'Changes save straight away. Everything here is stored only on this Mac.');
-  sheet.append(head, content, foot);
+  sheet.append(frame.head, content, foot);
   root.appendChild(sheet);
 
   document.addEventListener('keydown', (e) => {
@@ -140,7 +140,13 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     // The voice prices depend on his plan: defaults he can change.
     const d = v.defaults || {};
     const checked = d.checked ? ` (checked ${new Date(d.checked).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })})` : '';
-    list.append(
+    // Everyday things stay above; prices, the safety cap and the Console steps sit under Advanced.
+    const adv = el('details', 'adv');
+    adv.open = advanced || showHow;
+    adv.addEventListener('toggle', () => { advanced = adv.open; });
+    adv.appendChild(el('summary', '', 'Advanced: voice prices and safety nets'));
+    const extra = el('div', 'mlist');
+    extra.append(
       priceRow('Voice price (ElevenLabs)', 'per 1,000 characters spoken', 'voicePer1kChars', v.voicePer1kChars,
         `Default estimate: ${money(d.voicePer1kChars)}, ElevenLabs’ list price for its Flash voices${checked}. Change it to match your plan.`),
       priceRow('Listening price (Deepgram)', 'per minute of listening', 'listenPerMinute', v.listenPerMinute,
@@ -150,7 +156,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     // Safety cap (AC-47): read only, with the real number.
     if (v.safetyCap) {
       const cap = row('Safety cap per request', safetyCapText(v.safetyCap), el('b', '', `${v.safetyCap} steps`));
-      list.appendChild(cap.r);
+      extra.appendChild(cap.r);
     }
 
     // Extra safety net (AC-48): plain steps for the Anthropic Console.
@@ -165,8 +171,9 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     }
     net.appendChild(netBox);
     if (!showHow) net.appendChild(button('Show me how', 'btn xs', () => { showHow = true; render(last); }));
-    list.appendChild(net);
-    wrap.appendChild(list);
+    extra.appendChild(net);
+    adv.appendChild(extra);
+    wrap.append(list, adv);
     return wrap;
   }
 
@@ -245,8 +252,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     opener = document.activeElement;
     root.hidden = false;
     editLimit = limit;
-    title.tabIndex = -1;
-    title.focus();
+    frame.show();
     await refresh();
   }
   function close() {

@@ -4,6 +4,8 @@
 // Opened from "Activity" in the controls bar; Esc or Close goes back.
 // The row wording (title, how, tag) comes from the server (server/activity.js activityRow).
 
+import { pageHead, contextName } from './page-frame.js';
+
 
 const PAGE = 50;              // rows shown at a time, then "Show older"
 export const FILTERS = [
@@ -54,9 +56,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
   const sheet = el('div', 'sheet ticks actpage');
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'actTitle');
-  const head = el('div', 'mhead');
-  const title = el('h1', '', 'Activity'); title.id = 'actTitle';
-  head.append(title, el('span', 'spacer'), button('Close', 'iconbtn', () => close()));
+  const frame = pageHead({ title: 'Activity', titleId: 'actTitle', everywhere: true, onClose: () => close() });
   const lead = el('p', 'lead', 'Everything Jarvis has done, or was asked to do and didn’t. Stored only on this Mac.');
   const tabs = el('div', 'mtabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Show');
   const tabButtons = FILTERS.map(([key, label]) => {
@@ -68,7 +68,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
   const content = el('div', 'mcontent');
   content.setAttribute('aria-live', 'polite');
   const foot = el('p', 'foot', 'Read only. Rows can’t be edited or deleted, so this record stays trustworthy. Deleting all memory doesn’t clear it.');
-  sheet.append(head, lead, tabs, content, foot);
+  sheet.append(frame.head, lead, tabs, content, foot);
   root.appendChild(sheet);
 
   document.addEventListener('keydown', (e) => {
@@ -115,7 +115,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     const grow = el('div', 'grow');
     grow.appendChild(el('div', 'atitle', r.title));
     const how = el('div', 'meta');
-    how.append(r.context ? `${r.context} · ` : '', r.how, ' · ');
+    how.append(r.how, ' · ');
     const isOpen = open.has(r.id);
     const toggle = button(isOpen ? 'Hide details' : 'Show details', 'linkbtn', () => { if (open.has(r.id)) open.delete(r.id); else open.add(r.id); render(); });
     toggle.setAttribute('aria-expanded', String(isOpen));
@@ -123,6 +123,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     grow.appendChild(how);
     if (isOpen) grow.appendChild(detailsEl(r.card));
     row.appendChild(grow);
+    if (r.context) row.appendChild(el('span', 'tag wstag', contextName(r.context)));
     row.appendChild(el('span', `tag ${TAG_CLASS[r.tag] || ''}`, r.tag));
     return row;
   }
@@ -149,8 +150,7 @@ export function createActivityPage({ root, list, onClose = () => {} }) {
     opener = document.activeElement;
     filter = 'all'; shown = PAGE; open.clear();
     root.hidden = false;
-    title.tabIndex = -1;
-    title.focus();
+    frame.show();
     await refresh();
   }
   function close() {

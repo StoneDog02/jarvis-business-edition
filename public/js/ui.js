@@ -2,6 +2,7 @@
 // the panel (open or rail), approval cards, notices and toasts. Wording comes from docs/design-notes.md
 // and docs/wireframes/errors.html.
 
+import { contextName } from './page-frame.js';
 import { MODES, nextMode } from './chat-mode.js';
 import { lookFor } from './orb.js';
 import { memoryNoteText, sourceText, forgetAlsoText, dayLabel, BLOCKED_MEMORY_TEXT } from './memory-notes.js';
@@ -261,6 +262,7 @@ export function createUI({ engine, stage, settings, onAction }) {
     card.setAttribute('aria-label', 'Forget this');
     card.dataset.proposal = ev.proposalId;
     card.appendChild(el('h3', '', 'Forget this?'));
+    if (contextName()) card.appendChild(el('p', 'awhere', `Workspace: ${contextName()}`));
     const list = el('div', 'fbody');      // scrolls when long, so Forget and Keep are always in reach
     card.appendChild(list);
     const passages = ev.passages || [];
@@ -411,7 +413,9 @@ export function createUI({ engine, stage, settings, onAction }) {
       body.appendChild(pre);
     }
     card.appendChild(body);
-    if (view.account) card.appendChild(el('p', 'small dim', `Google account: ${view.account}`));
+    // Whose this is, on one line: a card's height is precious, the details above need it.
+    const whose = [view.context && `Workspace: ${contextName(view.context)}`, view.account && `Google account: ${view.account}`].filter(Boolean).join(' · ');
+    if (whose) card.appendChild(el('p', 'awhere', whose));
     if (view.note) card.appendChild(el('p', 'anote', view.note));
     const row = el('div', 'btns');
     for (const [label, decision, primary] of view.buttons) {
@@ -726,7 +730,7 @@ export function createUI({ engine, stage, settings, onAction }) {
   // A button clicked with the mouse lets go of focus, so a later Space talks instead of pressing
   // it again. Buttons reached with Tab keep focus as usual (detail is 0 for keyboard presses).
   // Done before the button's own handler, so a page it opens never hands focus back to it.
-  $('hudRoot').addEventListener('click', (e) => { if (e.detail > 0) e.target.closest('button')?.blur(); }, true);
+  $('hudRoot').addEventListener('click', (e) => { if (e.detail > 0 && !e.target.closest('.page')) e.target.closest('button')?.blur(); }, true);
   $('panelBtn').addEventListener('click', () => setMode(nextMode(mode)));
   $('railAlert').addEventListener('click', () => setMode('open', { remember: false }));
   $('capOpen').addEventListener('click', () => setMode('open', { focusInput: true }));

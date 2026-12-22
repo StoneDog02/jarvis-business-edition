@@ -36,6 +36,8 @@ import { createKeyHandler } from './keys.js';
 import { setupWorkspacePicker } from './workspace-picker.js';
 import { createInstructionsTab, createProfileTab } from './context-tabs.js';
 import { getScope } from './scope.js';
+import { onePageAtATime } from './pages.js';
+import { setWorkspaceLabel } from './page-frame.js';
 
 const $ = (id) => document.getElementById(id);
 const settings = createSettings(window.localStorage);
@@ -63,6 +65,8 @@ const agendaView = createAgendaView({ data: dashboard, scope: getScope });
 /** A card on screen. When one appears or ends, the dashboard is read again. */
 const cardStates = new Map();
 function showCard(view) {
+  // The full "Needs attention" list is a modal pop-up: it must never sit over a card waiting for an answer.
+  if (view.state === 'waiting' && $('attDialog').open) $('attDialog').close();
   ui.actionCard(view);
   if (cardStates.get(view.id) === view.state) return;
   cardStates.set(view.id, view.state);
@@ -246,6 +250,21 @@ onAlertEvent((ev) => {
 const memoryPage = createMemoryPage({ root: $('memory'), api: memoryApi });
 $('memoryBtn').addEventListener('click', () => memoryPage.open());
 
+// ---------------------------------------------------------------- one secondary page at a time
+const NAV = { memory: 'memoryBtn', activity: 'activityBtn', reminders: 'remindersBtn', settings: 'settingsBtn', business: 'businessBtn' };
+const pages = onePageAtATime({ memory: memoryPage, activity: activityPage, reminders: remindersPage, settings: settingsPage, business: businessPage }, { doc: document });
+// The sidebar marks where you are: the open page, else Agenda or Home.
+function markNav() {
+  const open = pages.openName();
+  const current = open ? NAV[open] : $('agendaView').hidden ? 'homeBtn' : 'agendaBtn';
+  for (const id of ['homeBtn', 'agendaBtn', ...Object.values(NAV)]) {
+    if (id === current) $(id).setAttribute('aria-current', 'page');
+    else $(id).removeAttribute('aria-current');
+  }
+}
+const navWatch = new MutationObserver(markNav);
+for (const id of Object.keys(NAV)) navWatch.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+
 const FORGOT = 'Done, I’ve forgotten it. I won’t bring it up again.';
 const KEPT = 'OK, I’ll keep it.';
 
@@ -369,6 +388,7 @@ async function start() {
   home.start();                       // after the menus: it needs to know the workspace
   dashboard.start();
   if (workspace) {
+    setWorkspaceLabel(workspace.label);
     businessPage.setContext(workspace);
     if (workspace.kind !== 'personal') setTimeout(autoWebsiteCheck, 4000);
   }
@@ -404,9 +424,10 @@ for (const b of document.querySelectorAll('.viewtoggle button')) {
   });
 }
 $('googleChip').addEventListener('click', () => businessPage.open('google'));
-$('homeBtn').addEventListener('click', () => { agendaView.show(false); $('home').scrollTop = 0; });
-$('agendaBtn').addEventListener('click', () => agendaView.show(true));
-$('homeAgendaOpen').addEventListener('click', () => agendaView.show(true));
+const showHome = (agenda) => { pages.closeAll(); agendaView.show(agenda); markNav(); };
+$('homeBtn').addEventListener('click', () => { showHome(false); $('home').scrollTop = 0; });
+$('agendaBtn').addEventListener('click', () => showHome(true));
+$('homeAgendaOpen').addEventListener('click', () => showHome(true));
 const clockNow = () => { $('clock').textContent = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
 clockNow();
 setInterval(clockNow, 1000);

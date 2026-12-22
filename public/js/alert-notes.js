@@ -36,6 +36,24 @@ export function headingText(view) {
 /** The folded line for an older alert under the newest one (alerts.html 12). */
 export const foldedText = (view) => [view.heading, view.title].filter(Boolean).join(' · ');
 
+/**
+ * The one row standing for every alert under the top one: "3 more · 2 overdue". A reminder on screen
+ * or missed while Jarvis was closed is overdue: its time has come and it hasn't been answered.
+ */
+export function foldSummary(rest) {
+  let total = 0, overdue = 0;
+  for (const v of rest) {
+    if (v.kind === 'away') {
+      total += v.rows.length;
+      overdue += v.rows.filter((r) => r.key.startsWith('rem|')).length;
+    } else {
+      total += 1;
+      if (v.kind === 'reminder') overdue += 1;
+    }
+  }
+  return [`${total} more`, ...(overdue ? [`${overdue} overdue`] : [])].join(' · ');
+}
+
 /** The transcript note after a reminder tool ran (alerts.html 1): "Reminder set · Call Mum · today 16:00". */
 export function reminderNoteText(ev) {
   const r = ev.reminder || {};

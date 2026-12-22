@@ -5,6 +5,7 @@
 
 import { checkRowsHtml, runSetupCheck } from './setup.js';
 import { getScope } from './scope.js';
+import { contextName } from './page-frame.js';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 export async function bizPost(name, body = {}) {
@@ -82,7 +83,7 @@ export function createBusinessPage({ root, tabs: extraTabs = [], onClose = () =>
 
   function frame(body) {
     sheet.innerHTML = `
-      <div class="mhead"><h1 id="bizTitle">${context.kind === 'personal' ? 'Workspace' : 'Business'}${context.label ? ` · ${esc(context.label)}` : ''}</h1><span class="spacer"></span><button class="iconbtn" type="button" data-act="close">Close</button></div>
+      <div class="mhead"><h1 id="bizTitle">${context.kind === 'personal' ? 'Workspace' : 'Business'}</h1>${context.label ? `<span class="wschip">${esc(contextName(context.label))}</span>` : ''}<span class="spacer"></span><button class="iconbtn" type="button" data-act="close">Close</button></div>
       <div class="biztabs" role="tablist">${tabsNow().map((t) => `<button type="button" role="tab" class="biztab" data-tab="${t.id}" aria-selected="${t.id === tab}">${esc(t.label)}</button>`).join('')}</div>
       <div class="bizbody" role="tabpanel" aria-live="polite">${body}</div>
       <p class="foot bizfoot">Kept on this computer. <a href="#" class="helplink" target="_blank" rel="noopener noreferrer" hidden></a></p>`;

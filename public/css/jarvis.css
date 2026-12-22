@@ -619,6 +619,104 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
 .rfilter{align-self:flex-start;min-height:32px;padding:4px 8px;background:#03173C;border:1px solid var(--hline);color:var(--text);font:13px var(--sans)}
 .rfilter[hidden]{display:none}
 
+/* ======================= Secondary pages and full screens, in the dashboard's look ======================= */
+/* Glass surfaces */
+:is(.sheet,.mdialog){border:1px solid rgba(140,200,240,.14);border-radius:18px;
+  background:linear-gradient(170deg,rgba(18,42,68,.96),rgba(8,24,42,.97) 60%,rgba(7,21,38,.98));
+  box-shadow:inset 0 1px 0 rgba(200,235,255,.07),0 14px 40px rgba(0,0,0,.35)}
+.sheet.ticks::before,.sheet.ticks::after,.approval.ticks::before,.approval.ticks::after{display:none}
+.overlay{background:radial-gradient(ellipse 80% 70% at 50% 30%,rgba(10,34,62,.96),rgba(2,8,18,.98))}
+
+/* A page sits where Home was; the alerts above it and Jarvis beside it stay in view */
+.main:has(>.page:not([hidden]))>:is(.hello,.home){display:none}
+.main:has(>.page:not([hidden]))>.notices{max-height:32%}
+.page{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;width:100%;max-width:920px;margin-inline:auto;padding:0 8px}
+.page>.sheet{flex:0 1 auto;width:100%;min-height:0;max-height:100%;overflow:hidden auto;scrollbar-gutter:stable;padding:0 24px 22px;gap:14px}
+.page>.sheet>*{flex:none}
+
+/* Page header: title, whose things these are, Close. It stays while the page scrolls. */
+.mhead{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.page .mhead{position:sticky;top:0;z-index:1;margin:0 -24px;padding:16px 24px 12px;background:#10273F;border-bottom:1px solid rgba(140,200,240,.08)}
+.page .mhead .iconbtn{min-height:32px;padding:0 14px}
+.sheet h1{font-size:24px;font-weight:700;letter-spacing:-.01em;color:#F4FCFF}
+.wschip{padding:2px 12px;border-radius:999px;border:1px solid rgba(111,227,245,.35);background:rgba(79,216,255,.1);color:var(--hi);font-size:12.5px;font-weight:600}
+
+/* Buttons and tags (inside .app the dashboard's own rules already apply) */
+.btn,.iconbtn{border-radius:9px;border-color:var(--edge-strong);background:rgba(120,180,230,.07)}
+.btn.primary{background:var(--hcy);border-color:var(--hcy)}
+.app .btn.danger,.btn.danger{background:#A8352B;border-color:#D9695D}
+.app .btn.dangerq{border-color:rgba(248,180,171,.45)}
+.app .tag{min-width:0;padding:2px 10px;font-size:12px}
+.app .tag.bad{background:rgba(248,180,171,.14);color:var(--red)}
+.app .checkres .tag{min-width:96px}
+.tag{border-radius:8px}
+
+/* Form fields */
+:is(.sheet,.mdialog) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea),.stform .inp{
+  border-radius:10px;border:1px solid rgba(140,200,240,.22);background:rgba(3,14,28,.75);color:var(--text);color-scheme:dark}
+.stform .inp input{border:0;background:transparent}
+:is(.sheet,.mdialog) :is(input,select,textarea):focus-visible{outline:2px solid var(--hcy);outline-offset:1px}
+.msearch{padding:10px 14px}
+
+/* Tabs: the dashboard's segmented control */
+:is(.mtabs,.biztabs){display:flex;flex-wrap:wrap;gap:2px;align-self:flex-start;max-width:100%;padding:3px;border:0;border-radius:11px;background:rgba(2,10,22,.45)}
+:is(.mtab,.biztab){min-height:30px;margin:0;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--faint);cursor:pointer;font-size:13px}
+:is(.mtab,.biztab):hover{color:var(--hi)}
+:is(.mtab,.biztab)[aria-selected="true"]{background:rgba(79,216,255,.14);color:var(--hi)}
+
+/* Section labels, list rows and empty states */
+.mgroup{margin:8px 0 0;font:700 12.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.sheet h2.mgroup{font-size:12.5px}
+:is(.mlist,.leadlist,.webrep){display:flex;flex-direction:column}
+.mlist{flex:none;border:1px solid var(--edge);border-radius:14px;background:rgba(3,14,28,.35)}
+.mrow{gap:12px;padding:12px 16px;border-top-color:rgba(140,200,240,.08)}
+.mrow .grow{gap:3px}
+:is(.rrow,.arow){flex-wrap:wrap}
+.rrow .grow{flex-basis:12em;font-size:15px}
+.srow{flex-wrap:wrap}
+.srow .grow{flex:1 1 14em}
+.tx .sys{border-radius:9px}
+.arow .grow{flex-basis:14em}
+:is(.step,.lead-row,.quote,.checkres,.qtpl,.dangercard,.danger-zone,.webrep li,.mnotice){border-radius:14px}
+:is(.step,.lead-row,.quote,.checkres,.qtpl,.webrep li){border-color:var(--edge);background:rgba(3,14,28,.35)}
+.lead-row.waiting,.webrep li.bad,.webrep li.warn{border-color:rgba(255,196,107,.45)}
+.step.open{border-color:rgba(111,227,245,.45);background:rgba(79,216,255,.05)}
+.step .num{border-radius:50%}
+.atext,.note{border-radius:10px}
+.mempty{border:1px dashed var(--edge-strong);border-radius:14px;padding:28px 16px}
+.mtoast,.toast{border-radius:11px}
+.mscrim{border-radius:18px;background:rgba(1,6,14,.72)}
+.adv{border:1px solid var(--edge);border-radius:14px;padding:4px 14px}
+.adv summary{cursor:pointer;padding:8px 0;color:var(--faint);font-size:13px}
+.adv[open]{padding-bottom:14px}
+.adv .mlist{margin-top:6px}
+
+/* ---------- Alerts, compact: the top one open, the rest behind one row ---------- */
+.notices{max-height:40%;gap:8px}
+.notices .alert{padding:10px 16px;gap:4px;border-radius:14px}
+.notices .alert .alhd{font-size:10.5px}
+.notices .alert .altitle{font-size:15.5px}
+.notices .alert .btns{margin-top:4px}
+.notices .alert .btn{min-height:28px}
+.alsum{align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:30px;padding:0 16px;border:1px solid var(--edge);border-radius:11px;background:var(--surface);color:var(--muted);font:13px var(--sans);cursor:pointer;text-align:left}
+.alsum::after{content:"";width:13px;height:13px;flex:none;background:currentColor;-webkit-mask:var(--i-chev) center/contain no-repeat;mask:var(--i-chev) center/contain no-repeat;transition:transform .2s}
+.alsum[aria-expanded="true"]::after{transform:rotate(90deg)}
+.alsum:hover{color:var(--hi);border-color:var(--edge-strong)}
+
+/* ---------- Approval cards: amber all round, so they never read as an ordinary alert ---------- */
+.approval{border-radius:16px}
+.approval.act[data-state="waiting"]{border-width:2px;box-shadow:0 0 18px rgba(255,181,71,.22)}
+.awhere{margin:0;font-size:12.5px;color:var(--faint);overflow-wrap:anywhere}
+/* What they are approving must be readable. While a card waits, on all but a tall wide window, the
+   orb shrinks and the transcript, status words and footer step aside (the type box stays). */
+@media (max-height:920px),(max-width:1100px){
+  body[data-chat="open"] .jarvis:has(.act[data-state="waiting"]) .orbbox{height:56px}
+  body[data-chat="open"] .jarvis:has(.act[data-state="waiting"]) .orbslot{bottom:0}
+  body[data-chat="open"] .jarvis:has(.act[data-state="waiting"]) :is(.waveslot,.label,.jfoot,.tx){display:none}
+  body[data-chat="open"] .jarvis:has(.act[data-state="waiting"]) .chat{flex:0 0 auto;min-height:0;margin-top:auto}
+  .jarvis:has(.act[data-state="waiting"]) .talk{min-height:34px;margin-bottom:8px}
+}
+
 /* ---------- Narrower windows (half a screen) ---------- */
 @media (max-width:1100px){
   :root{--side-w:156px;--jarvis-w:330px}

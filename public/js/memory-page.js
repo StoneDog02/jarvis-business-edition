@@ -3,6 +3,7 @@
 // the very next reply. Opened from "Memory" in the controls bar; Esc or Close goes back.
 // Wording comes from docs/design-notes.md (Memory) and the wireframe.
 
+import { pageHead, contextName } from './page-frame.js';
 import { dayLabel, BLOCKED_MEMORY_TEXT } from './memory-notes.js';
 
 const GROUPS = ['About you', 'Preferences', 'Projects', 'People', 'Other'];
@@ -68,9 +69,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
   const sheet = el('div', 'sheet ticks');
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-labelledby', 'memTitle');
-  const head = el('div', 'mhead');
-  const title = el('h1', '', 'Memory'); title.id = 'memTitle';
-  head.append(title, el('span', 'spacer'), button('Close', 'iconbtn', () => close()));
+  const frame = pageHead({ title: 'Memory', titleId: 'memTitle', onClose: () => close() });
   const lead = el('p', 'lead', 'What Jarvis remembers about you. Stored only on this Mac.');
   const search = el('input', 'msearch');
   search.type = 'search'; search.placeholder = 'Search memory…'; search.setAttribute('aria-label', 'Search memory');
@@ -89,7 +88,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
   dz.append(el('b', '', 'Delete all memory'), el('div', 'small dim', 'Removes everything above and every past conversation from this Mac.'));
   danger.append(dz, button('Delete all memory…', 'btn dangerq', () => confirmDeleteAll()));
   const toasts = el('div', 'mtoasts'); toasts.setAttribute('role', 'status');
-  sheet.append(head, lead, search, tabs, content, danger, toasts);
+  sheet.append(frame.head, lead, search, tabs, content, danger, toasts);
   root.appendChild(sheet);
 
   // Esc steps back one level. Listened for on the whole page (focus can be on the page itself
@@ -114,7 +113,8 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     if (out.error) { content.textContent = ''; content.appendChild(el('p', 'err', 'I couldn’t open my memory just now. Try again in a moment.')); return; }
     data = { facts: out.facts || [], conversations: out.conversations || [] };
     if (out.label) {
-      title.textContent = `Memory · ${out.label}`;
+      frame.chip.textContent = contextName(out.label);
+      frame.chip.hidden = false;
       dz.firstChild.textContent = `Delete all memory in ${out.label}`;
     }
     const shared = out.inherited || [];
@@ -377,7 +377,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     row.append(cancel, confirm);
     box.append(el('h3', '', heading), ...parts, row);
     scrim.appendChild(box);
-    sheet.appendChild(scrim);
+    root.appendChild(scrim);      // over the whole page, wherever it is scrolled to
     const before = document.activeElement;
     function closeIt() { scrim.remove(); dialog = null; before?.focus?.(); }
     dialog = { close: closeIt };
@@ -411,6 +411,7 @@ export function createMemoryPage({ root, api, onClose = () => {} }) {
     root.hidden = false;
     editing = null; viewing = null; dialog = null;
     search.value = ''; query = '';
+    frame.show();
     await refresh();
     if (conversationId) await openConversation(conversationId);
     else search.focus();

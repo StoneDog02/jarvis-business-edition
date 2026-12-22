@@ -134,6 +134,12 @@
       <div class="dhead"><h2 id="attDialogHead">Needs attention</h2><button type="button" class="quiet" id="attClose">Close</button></div>
       <div id="attList"></div>
     </dialog>
+    <!-- Secondary pages, in Home's place (js/pages.js): alerts above and Jarvis beside stay in view -->
+    <div class="page" id="memory" hidden></div>      <!-- js/memory-page.js (AC-19, AC-21) -->
+    <div class="page" id="activity" hidden></div>    <!-- js/activity-page.js (AC-35), read only -->
+    <div class="page" id="reminders" hidden></div>   <!-- js/reminders-page.js (AC-38) -->
+    <div class="page" id="settings" hidden></div>    <!-- js/settings-page.js -->
+    <div class="page" id="business" hidden></div>    <!-- js/business-page.js -->
     <div class="toasts" id="toasts" aria-live="polite"></div>
   </main>
 
@@ -233,18 +239,6 @@
 </dialog>
 
 <div class="overlay" id="setup" hidden></div>
-
-<!-- The Memory page (AC-19, AC-21), built by js/memory-page.js. -->
-<div class="overlay" id="memory" hidden></div>
-
-<!-- The Activity page (AC-35), built by js/activity-page.js. Read only. -->
-<div class="overlay" id="activity" hidden></div>
-
-<!-- The Reminders page (AC-38) and Settings (Spending and Alerts), built by js/reminders-page.js and js/settings-page.js. -->
-<div class="overlay" id="reminders" hidden></div>
-<div class="overlay" id="settings" hidden></div>
-<!-- The Business page (Business Edition), built by js/business-page.js. -->
-<div class="overlay" id="business" hidden></div>
 
 <div class="overlay" id="stopped" hidden>
   <div class="sheet ticks stopped" role="alertdialog" aria-labelledby="stoppedTitle">

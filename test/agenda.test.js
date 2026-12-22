@@ -102,7 +102,9 @@ function script(j, work) {
   };
 }
 const readAll = (run, calendar = 'all') => run('calendar_events', { start_date: today(), end_date: null, calendar });
-const newEvent = (extra) => ({ title: 'Planning', date: today(), start_time: '18:00', minutes: 30, guests: [], calendar: '', ...extra });
+// A new event is booked tomorrow: "today at 18:00" is in the past every evening, and is refused.
+const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+const newEvent = (extra) => ({ title: 'Planning', date: tomorrow(), start_time: '18:00', minutes: 30, guests: [], calendar: '', ...extra });
 
 test('a general question reads every calendar, in time order, each event labelled, shared ones once', async (t) => {
   const { bodyiq } = await setup(t);

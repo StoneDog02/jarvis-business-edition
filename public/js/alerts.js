@@ -7,7 +7,7 @@
 // Notification permission is only ever asked for from a click: in Settings, or the one-time line
 // on an alert card.
 
-import { alertPlan, headingText, foldedText, briefLine, NOTIFY_HELP } from './alert-notes.js';
+import { alertPlan, headingText, foldedText, foldSummary, briefLine, NOTIFY_HELP } from './alert-notes.js';
 
 export const POLL_MS = 5000;
 const SNOOZED_SHOWN_MS = 2000;           // "Snoozed until 16:10" stays this long (alerts.html 4)
@@ -73,6 +73,7 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
   let away = null;
   let picked = null;            // an older alert he brought to the top with Show
   let shownSig = '';
+  let unfolded = false;         // the alerts under the top one are listed (folded to one row otherwise)
   const local = new Map();      // key -> a short local state ({ line } after Snooze), until it fades
   let googleShown = null;
   let busy = false;
@@ -91,20 +92,29 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
   // ---------------------------------------------------------------- drawing
   function draw() {
     const list = ordered();
-    const sig = JSON.stringify([list, [...local]]);
+    const sig = JSON.stringify([list, [...local], unfolded]);
     if (sig === shownSig) return;
     shownSig = sig;
     box.textContent = '';
     if (!list.length) { box.remove(); stage.layout(); return; }
     const [top, ...rest] = list;
     box.appendChild(card(top));
-    if (rest.length) {
+    if (!rest.length) unfolded = false;
+    else {
       const older = el('div', 'alfold');
-      for (const v of rest) {
+      const toggle = button(foldSummary(rest), 'alsum', (e) => {
+        unfolded = !unfolded;
+        draw();
+        // Redrawn: a keyboard user stays on the row. After a mouse click nothing is focused, so Space talks.
+        if (e.detail === 0) box.querySelector('.alsum')?.focus({ preventScroll: true });
+      });
+      toggle.setAttribute('aria-expanded', String(unfolded));
+      older.appendChild(toggle);
+      for (const v of unfolded ? rest : []) {
         if (v.kind === 'away' || banner(v)) { older.appendChild(card(v)); continue; }
         const row = el('div', 'alrow small');
         row.append(el('span', 'grow', local.get(v.key)?.line || foldedText(v)));
-        if (!local.has(v.key)) row.appendChild(button('Show', 'btn xs', () => { picked = v.key; draw(); }));
+        if (!local.has(v.key)) row.appendChild(button('Show', 'btn xs', () => { picked = v.key; unfolded = false; draw(); }));
         older.appendChild(row);
       }
       box.appendChild(older);

@@ -261,7 +261,7 @@ export function createApp({
   let dashboard = null;
   const approvals = createApprovals({
     onRan: (a) => { if (a.kind.startsWith('event-')) dashboard?.agendaChanged(); },
-    writer, reader: googleReader, activity, logs, accountFor: (scope) => accounts.resolve(scope || DEFAULT_SCOPE), timeoutMs: approvalMs, ...(recheckMs ? { recheckMs } : {}),
+    writer, reader: googleReader, activity, logs, labelOf: (id) => workspaces.label(id || DEFAULT_SCOPE), accountFor: (scope) => accounts.resolve(scope || DEFAULT_SCOPE), timeoutMs: approvalMs, ...(recheckMs ? { recheckMs } : {}),
     onNote: noteFor,
     onDone(a, answer) {
       // A new event gets a ref, so "move it to 4" can find it.

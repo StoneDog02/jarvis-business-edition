@@ -122,7 +122,7 @@ export function deepFreeze(o) {
  * @param accountFor(scope)        { stamp, email, dir } of the Google account a workspace uses now
  */
 export function createApprovals({ writer, reader, activity, logs = null, now = Date.now, timeoutMs = APPROVAL_MS, recheckMs = RECHECK_MS,
-  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {}, onRan = () => {}, accountFor = null } = {}) {
+  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {}, onRan = () => {}, accountFor = null, labelOf = () => '' } = {}) {
   const actions = new Map();
   const timeouts = new Map();
   const timedOut = new Map();     // sessionId -> action id that just timed out (for a late "yes")
@@ -385,7 +385,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     const k = KINDS[a.kind];
     const v = {
       id: a.id, kind: a.kind, state: a.state, title: k.title, lines: a.card.lines, text: a.card.text ?? null, buttons: [], status: '', note: '', link: null,
-      summary: a.facts.short, account: a.account?.email || null, how: a.approvals.at(-1)?.by === 'said' ? 'said' : a.approvals.length ? 'clicked' : null, replaces: a.updated,
+      summary: a.facts.short, context: labelOf(a.scope), account: a.account?.email || null, how: a.approvals.at(-1)?.by === 'said' ? 'said' : a.approvals.length ? 'clicked' : null, replaces: a.updated,
     };
     switch (a.state) {
       case 'waiting':
