@@ -155,7 +155,8 @@ test('needs attention: overdue reminders, waiting cards, enquiries and website p
   j.app.reminders.add('Later', Date.now() + 3_600_000, 'bodyiq');
 
   const titles = async (scope, view) => (await attention(scope, view)).items.map((i) => i.title);
-  assert.deepEqual(await titles('bodyiq'), ['Jordan: a quote', 'Your website has 1 problem to fix.', 'Pay the rent']);
+  // What wants doing now comes before an ordinary enquiry that is waiting.
+  assert.deepEqual(await titles('bodyiq'), ['Your website has 1 problem to fix.', 'Pay the rent', 'Jordan: a quote']);
   assert.deepEqual(await titles('personal'), []);
   assert.deepEqual(await titles('freelance/takeoffs'), ['Priya: a quote']);          // the workspace's, not a sibling's
   assert.deepEqual(await titles('freelance'), ['Send the drawings', 'Priya: a quote', 'Chris: a quote']);

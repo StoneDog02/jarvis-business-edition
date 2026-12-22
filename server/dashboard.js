@@ -25,6 +25,18 @@ export const ORDER = {
   everything: ['approval', 'signin', 'reminder', 'enquiry', 'website'],
 };
 
+/** How soon an item wants doing: the Attention page's groups, and the order Home takes its top few from. */
+const LEVELS = ['now', 'waiting', 'later'];
+
+/**
+ * Which mailbox a workspace's enquiries came from: the address when known, else the sign-in itself.
+ * Two copies are one enquiry only when this and the email's own id both match.
+ */
+export const mailboxOf = (accounts, scope) => {
+  const a = accounts.resolve(scope);
+  return String((a.connected && a.email) || a.id).toLowerCase();
+};
+
 /**
  * May a window in `here` see something belonging to `item`? A workspace includes its projects; a
  * project also sees what its workspace has, and never another project's. No scope means Personal.
@@ -106,24 +118,53 @@ export function createDashboard({ accounts, workspaces, readerFor, reminders, ap
     };
   }
 
-  async function attention(here, view) {
+  /**
+   * The unanswered enquiries in these workspaces, each email once. Workspaces sharing a mailbox each
+   * save their own copy; a copy marked answered or "Not an enquiry" settles it for all of them.
+   * The copy kept is this window's own, else its workspace's, else the first found.
+   */
+  function enquiryLeads(here, saved) {
+    const rank = (scope) => (scope === here ? 0 : here.startsWith(`${scope}/`) ? 1 : 2);
+    const groups = new Map();
+    for (const { scope, leads, dismissed } of saved) {
+      const box = mailboxOf(accounts, scope);
+      for (const l of [...leads, ...dismissed.map((id) => ({ id, settled: true }))]) {
+        const key = `${box}|${l.id}`;
+        const g = groups.get(key) || { copies: [], settled: false, urgent: false };
+        groups.set(key, g);
+        if (l.settled || l.answered) g.settled = true;
+        else { g.copies.push({ scope, l }); g.urgent ||= !!l.urgent; }
+      }
+    }
+    return [...groups.values()].filter((g) => !g.settled && g.copies.length)
+      .map((g) => ({ ...g.copies.sort((a, b) => rank(a.scope) - rank(b.scope))[0], urgent: g.urgent }))
+      .filter((x) => x.urgent || x.l.waiting);
+  }
+
+  async function attention(here, view, sessionId = '') {
     const t = clock.now();
     const items = [];
-    const add = (type, scope, rest) => items.push({ type, scope, context: workspaces.label(scope), here: scope === here, ...rest });
+    const add = (type, scope, rest) => items.push({ type, scope, context: workspaces.label(scope), here: scope === here, level: 'now', ...rest });
     const scopes = allScopes().filter((s) => visible(s, here, view));
 
     for (const c of approvals.open()) {
       const scope = c.scope || DEFAULT_OWNER;
       // Only the card's name: who it is to and what it says stay on the card itself.
-      if (visible(scope, here, view)) add('approval', scope, { id: `approval|${c.id}`, title: c.title, detail: c.state === 'failed' ? 'Didn’t go through' : 'Waiting for your approval' });
+      if (visible(scope, here, view)) {
+        add('approval', scope, {
+          id: `approval|${c.id}`, ref: c.id, title: c.title, detail: c.state === 'failed' ? 'Didn’t go through' : 'Waiting for your approval',
+          state: c.state, mine: !!sessionId && c.sessionId === sessionId, at: c.proposedAt, expiresAt: c.state === 'waiting' ? c.expiresAt : null,
+        });
+      }
     }
 
     const { from } = range();
     for (const s of await sources(here, view)) {
       const known = s.account.connected ? cache.get(keyOf(s.account, from))?.failed : 'signed-out';
       if (!['signed-out', 'google-login', 'google-permission'].includes(known)) continue;
-      add('signin', s.scope, {
-        id: `signin|${s.account.id}`, here: s.account.id === accounts.resolve(here).id, title: s.name,
+      // Signed in again where the account lives, not wherever it happens to be inherited.
+      add('signin', s.account.id === DEFAULT_PROFILE ? DEFAULT_OWNER : s.account.id.replace('--', '/'), {
+        id: `signin|${s.account.id}`, title: s.name,
         detail: known === 'signed-out' ? 'Not signed in' : known === 'google-login' ? 'Google sign-in has expired' : 'Google needs permission',
       });
     }
@@ -132,26 +173,32 @@ export function createDashboard({ accounts, workspaces, readerFor, reminders, ap
       const due = r.state === 'snoozed' ? r.snoozeUntil : r.dueAt;
       if (!(r.state === 'showing' || r.state === 'missed' || ((r.state === 'pending' || r.state === 'snoozed') && due <= t))) continue;
       const scope = r.scope || DEFAULT_OWNER;
-      if (visible(scope, here, view)) add('reminder', scope, { id: `reminder|${r.id}`, title: reminderView(r, t).text, detail: r.state === 'missed' ? 'Missed' : 'Due now', at: due });
+      if (visible(scope, here, view)) add('reminder', scope, { id: `reminder|${r.id}`, ref: r.id, title: reminderView(r, t).text, detail: r.state === 'missed' ? 'Missed' : 'Due now', at: due });
     }
 
     const enquiries = [];
+    const saved = [];
     for (const id of scopes) {
       const ctx = contextFor(id);
       if (ctx.scope.kind === 'personal') continue;
       const { checkedAt, items: leads } = ctx.leads.view();       // what was saved: never a new check
       // This window's own business is listed even before its first check, so it can be asked for.
       if (checkedAt || id === here) enquiries.push({ context: workspaces.label(id), here: id === here, checkedAt: checkedAt || null });
-      for (const l of leads.filter((x) => !x.answered && (x.waiting || x.urgent))) {
-        add('enquiry', id, { id: `enquiry|${id}|${l.id}`, title: `${l.name}: ${l.what || l.subject}`, detail: l.urgent ? 'Urgent' : 'Unanswered for over a day', at: l.receivedAt });
-      }
+      saved.push({ scope: id, leads, dismissed: ctx.leads.dismissedIds() });
       const report = ctx.website?.last();
-      if (report && (report.bad || report.warn)) add('website', id, { id: `website|${id}`, title: report.summary, detail: 'Website', at: report.checkedAt, minor: !report.bad });
+      if (report && (report.bad || report.warn)) add('website', id, { id: `website|${id}`, title: report.summary, detail: 'Website', at: report.checkedAt, level: report.bad ? 'now' : 'later' });
+    }
+
+    for (const { scope, l, urgent } of enquiryLeads(here, saved)) {
+      add('enquiry', scope, {
+        id: `enquiry|${scope}|${l.id}`, ref: l.id, title: `${l.name}: ${l.what || l.subject}`, detail: urgent ? 'Urgent' : 'Unanswered for over a day',
+        at: l.receivedAt, level: urgent ? 'now' : 'waiting', from: l.name, address: l.address, subject: l.subject,
+      });
     }
 
     const order = ORDER[view === 'everything' ? 'everything' : here.split('/')[0]] || ORDER.everything;
-    // A website with only things "to look at" goes after everything that needs doing.
-    items.sort((a, b) => (!!a.minor - !!b.minor) || (order.indexOf(a.type) - order.indexOf(b.type)) || ((a.at || 0) - (b.at || 0)));
+    // Now, then waiting, then whenever (a website with only things "to look at").
+    items.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (order.indexOf(a.type) - order.indexOf(b.type)) || ((a.at || 0) - (b.at || 0)));
     return { at: t, view, items, enquiries };
   }
 

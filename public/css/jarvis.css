@@ -124,7 +124,7 @@ body[data-link="offline"] .dotl{background:var(--amber);box-shadow:none}
 .side button:hover{background:rgba(120,180,230,.08);color:var(--hi)}
 .side button[aria-current="page"]{background:linear-gradient(90deg,rgba(45,125,180,.34),rgba(40,90,140,.18));color:var(--hi);box-shadow:inset 3px 0 0 var(--hcy)}
 .side button[aria-current="page"]::before{background:var(--hcy)}
-#homeBtn{--i:var(--i-home)}#agendaBtn{--i:var(--i-calendar)}#remindersBtn{--i:var(--i-check)}#activityBtn{--i:var(--i-layers)}#memoryBtn{--i:var(--i-memory)}#businessBtn{--i:var(--i-grid)}#settingsBtn{--i:var(--i-gear)}
+#homeBtn{--i:var(--i-home)}#attentionBtn{--i:var(--i-alert)}#agendaBtn{--i:var(--i-calendar)}#remindersBtn{--i:var(--i-check)}#activityBtn{--i:var(--i-layers)}#memoryBtn{--i:var(--i-memory)}#businessBtn{--i:var(--i-grid)}#settingsBtn{--i:var(--i-gear)}
 .side hr{flex:none;width:calc(100% - 44px);border:0;border-top:1px solid var(--edge-strong);margin:12px 22px}
 .sysline{position:relative;margin:auto 0 0;padding:14px 20px 0;display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);white-space:nowrap}
 .sysline i{width:7px;height:7px;border-radius:50%;background:var(--faint);margin-right:3px}
@@ -177,16 +177,12 @@ body[data-link="offline"] .sysline i{background:var(--amber)}
 button.att{cursor:pointer;border-radius:6px}
 button.att:hover .atttext{color:var(--hcy)}
 .att::before{content:"";flex:none;width:20px;height:20px;background:var(--amber);-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
-.att.reminder{--i:var(--i-clock)}.att.claude,.att.signin,.att.website{--i:var(--i-alert)}.att.enquiry{--i:var(--i-mail)}.att.approval{--i:var(--i-check)}
+.att.k-reminder{--i:var(--i-clock)}.att.k-claude,.att.k-signin,.att.k-website{--i:var(--i-alert)}.att.k-enquiry{--i:var(--i-mail)}.att.k-approval{--i:var(--i-check)}
 .attwhat{flex:none;color:var(--amber);font-weight:600;font-size:13px}
 .atttext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #homeAttention .att{flex:1 1 100%}
 #homeAttention p{margin:0}
 .quiet.more{align-self:flex-start}
-#attDialog{width:min(560px,92vw);max-height:80vh;overflow:auto;padding:0;color:var(--text);background:#0A1B30}
-#attDialog::backdrop{background:rgba(1,6,14,.7)}
-#attList{display:flex;flex-direction:column;gap:12px;padding:18px 26px 22px}
-#attList .atttext{white-space:normal}
 .dlist{list-style:none;margin:0;padding:0}
 .dlist li{display:flex;align-items:center;gap:22px;min-height:48px;border-top:1px solid rgba(140,200,240,.08)}
 .dlist li:first-child{border-top:0}
@@ -691,6 +687,23 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
 .adv[open]{padding-bottom:14px}
 .adv .mlist{margin-top:6px}
 
+/* ---------- Attention ---------- */
+.navcount{margin-left:auto;min-width:20px;padding:0 6px;border-radius:999px;background:rgba(255,196,107,.16);color:var(--amber);font-size:12px;font-weight:600;line-height:20px;text-align:center}
+.attrow{flex-wrap:wrap;align-items:flex-start}
+.attrow>.att{flex:none;padding-top:3px}
+.attrow .grow{flex:1 1 15em}
+.attrow .btns{margin-left:auto;align-self:center}
+.attrow .btn{min-height:30px}
+.attname{font-size:15px;color:var(--hi);overflow-wrap:anywhere}
+.attmeta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px;color:var(--muted)}
+.attrow .warnline{margin:0}
+.attcheck{display:flex;align-items:center;flex-wrap:wrap;gap:12px;border-top:1px solid var(--edge);padding-top:14px}
+.attcheck .grow{flex:1 1 14em}
+.attcheck .meta{font-size:12.5px;color:var(--faint)}
+.attchecknow{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+/* The card "Review" lands on: ringed, with no button focused */
+#actionCard:focus{outline:2px solid #D6F6FF;outline-offset:2px}
+
 /* ---------- Alerts, compact: the top one open, the rest behind one row ---------- */
 .notices{max-height:40%;gap:8px}
 .notices .alert{padding:10px 16px;gap:4px;border-radius:14px}
@@ -729,7 +742,7 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
 }
 @media (max-width:760px){
   :root{--side-w:100px;--jarvis-w:300px}
-  .side button{padding:0 10px;margin-right:6px;font-size:12.5px}
+  .side button{padding:0 10px;margin-right:6px;font-size:12.5px;gap:6px}
   .side button::before,.flourish{display:none}
   .sysline{padding-inline:8px;font-size:9px;white-space:normal}
   .swoosh{display:none}

@@ -55,6 +55,7 @@
       </g>
     </svg>
     <button type="button" class="ic" id="homeBtn" aria-current="page">Home</button>
+    <button type="button" class="ic" id="attentionBtn" title="Everything that needs doing">Attention<span class="navcount" id="attCount" hidden></span></button>
     <button type="button" class="ic" id="agendaBtn" title="Today and the next 7 days">Agenda</button>
     <button type="button" class="ic" id="remindersBtn" title="Your reminders">Reminders</button>
     <button type="button" class="ic" id="activityBtn" title="Everything Jarvis has done or was asked to do">Activity</button>
@@ -129,12 +130,8 @@
       <p class="dim small" id="agendaSources"></p>
       <div id="agendaDays"></div>
     </div>
-    <!-- Everything needing attention, when the card can't show it all -->
-    <dialog class="dcard" id="attDialog" aria-labelledby="attDialogHead">
-      <div class="dhead"><h2 id="attDialogHead">Needs attention</h2><button type="button" class="quiet" id="attClose">Close</button></div>
-      <div id="attList"></div>
-    </dialog>
     <!-- Secondary pages, in Home's place (js/pages.js): alerts above and Jarvis beside stay in view -->
+    <div class="page" id="attention" hidden></div>   <!-- js/attention-page.js -->
     <div class="page" id="memory" hidden></div>      <!-- js/memory-page.js (AC-19, AC-21) -->
     <div class="page" id="activity" hidden></div>    <!-- js/activity-page.js (AC-35), read only -->
     <div class="page" id="reminders" hidden></div>   <!-- js/reminders-page.js (AC-38) -->

@@ -5,6 +5,8 @@ import { shownStats, loadStats } from './hud-stats.js';
 import { createStage } from './stage.js';
 import { fillStatsCard } from './key-numbers.js';
 import { createHome } from './home.js';
+import { createAttentionPage } from './attention-page.js';
+import { attentionList } from './attention.js';
 import { createDashboardData } from './dashboard-data.js';
 import { createAgendaView } from './agenda-view.js';
 import { googleLine } from './context.js';
@@ -25,7 +27,7 @@ import { createAlertCards } from './alerts.js';
 import { reminderNoteText } from './alert-notes.js';
 import { modelMenu, MODEL_HINT, MODEL_KEY } from './models.js';
 import { createSetup } from './setup.js';
-import { createBusinessPage, bizPost } from './business-page.js';
+import { createBusinessPage, bizPost, writeError } from './business-page.js';
 import { createLeadsTab } from './leads-tab.js';
 import { createWebsiteTab } from './website-tab.js';
 import { createQuotesTab } from './quotes-tab.js';
@@ -52,21 +54,18 @@ const dashboard = createDashboardData({
 const home = createHome({
   data: dashboard,
   scope: getScope,
-  onOpen: (what) => {
+  onOpen: (what, item) => {
     if (what === 'agenda') agendaView.show(true);
     else if (what === 'reminders') remindersPage.open();
-    else if (what === 'setup') openSetup(true);
-    else if (what === 'approval') { if (settings.chatMode !== 'open') $('panelBtn').click(); $('actionCard').querySelector('button')?.focus(); }
-    else businessPage.open(what);                   // google, leads, website
+    else if (what === 'attention') attentionPage.open();
+    else openItem(item);
   },
-  checkEnquiries: () => bizPost('leads/refresh', { force: true }),
+  checkEnquiries: () => checkMail().then((problem) => { if (problem) ui.toast(problem); }),
 });
 const agendaView = createAgendaView({ data: dashboard, scope: getScope });
 /** A card on screen. When one appears or ends, the dashboard is read again. */
 const cardStates = new Map();
 function showCard(view) {
-  // The full "Needs attention" list is a modal pop-up: it must never sit over a card waiting for an answer.
-  if (view.state === 'waiting' && $('attDialog').open) $('attDialog').close();
   ui.actionCard(view);
   if (cardStates.get(view.id) === view.state) return;
   cardStates.set(view.id, view.state);
@@ -153,6 +152,7 @@ $('activityBtn').addEventListener('click', () => activityPage.open());
 // ---------------------------------------------------------------- reminders and alerts (Step 4a)
 // Alert cards sit above Home; the server decides what is due and words them (server/alerts.js).
 const remindersPage = createRemindersPage({ root: $('reminders'), api: remindersApi, onClose: () => { void dashboard.refresh(); } });
+const leadsTab = createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) });
 // Business Edition: the Business page (About your business, Setup, and the business tabs).
 const businessPage = createBusinessPage({
   root: $('business'),
@@ -162,7 +162,7 @@ const businessPage = createBusinessPage({
     createInstructionsTab({ scope: getScope }),
     createProfileTab(),
     // "Send…" on a lead closes the page and shows the usual email approval card under Jarvis.
-    createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
+    leadsTab,
     createWebsiteTab(),
     createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
     createGoogleTab({ scope: getScope }),
@@ -232,7 +232,7 @@ function showSpend(v) {
   pausedNoticeUp = paused;
   // Voices are picked when the window opens: change them by reloading, but only when nothing is going on.
   if (voicesNeedReload({ pausedAtLoad, paidKeys, view: v }) && controller && !controller.busy && !controller.inConversation
-    && !settingsPage.visible && !businessPage.visible && !setup.visible && !memoryPage.visible && !activityPage.visible && !remindersPage.visible && !statsEditor.visible) location.reload();
+    && !attentionPage.visible && !settingsPage.visible && !businessPage.visible && !setup.visible && !memoryPage.visible && !activityPage.visible && !remindersPage.visible && !statsEditor.visible) location.reload();
 }
 async function continueAnyway() {
   const out = await spendApi.continue();
@@ -250,9 +250,89 @@ onAlertEvent((ev) => {
 const memoryPage = createMemoryPage({ root: $('memory'), api: memoryApi });
 $('memoryBtn').addEventListener('click', () => memoryPage.open());
 
+// ---------------------------------------------------------------- Attention
+let claudeWord = '';         // the status check's word, for the one item only the window knows about
+let switchTo = null;         // set once the workspace menus are ready
+const GOTO_KEY = 'jarvis.goto';
+
+/** "Check mail now": the one thing on Home or Attention that reads email and may cost money. */
+async function checkMail() {
+  const out = await bizPost('leads/refresh', { force: true }).catch(() => null);
+  if (out?.ok) return '';
+  if (!out) return MAIL_PROBLEMS.server;
+  if (['key', 'paused', 'claude', 'unreadable'].includes(out.kind)) return writeError(out.kind);
+  return MAIL_PROBLEMS[out.kind] || MAIL_PROBLEMS.other;
+}
+const MAIL_PROBLEMS = {
+  'google-login': 'I couldn’t check your mail: the Google sign-in has expired. Reconnect it in Workspace, then Google.',
+  'google-permission': 'I couldn’t check your mail: Google hasn’t given permission to read it. Reconnect and tick every box.',
+  'google-missing': 'I couldn’t check your mail: Google isn’t set up yet.',
+  server: 'Jarvis didn’t answer. Try again in a moment.',
+  other: 'I couldn’t check your mail just now. Try again in a minute.',
+};
+
+/** Why switching workspace must wait: a card here would be left behind, unanswerable. */
+function switchBlocked() {
+  const card = $('actionCard');
+  return !card.hidden && ['waiting', 'running'].includes(card.dataset.state) ? 'Answer the approval in Jarvis’s panel first: switching would leave it behind.' : '';
+}
+
+/** Go to where one thing is dealt with. Something of another workspace's is only listed, never acted on. */
+function openItem(item) {
+  if (item.type === 'reminder') remindersPage.open();
+  else if (item.type === 'approval') { if (!item.mine || !ui.reviewCard(item.ref)) attentionPage.open(); }
+  else if (!item.here) attentionPage.open();
+  else if (item.type === 'claude') openSetup(true);
+  else if (item.type === 'signin') businessPage.open('google');
+  else if (item.type === 'website') businessPage.open('website');
+  else { leadsTab.show(item.ref); businessPage.open('leads'); }
+}
+
+async function onAttention(name, item) {
+  if (name === 'review') return ui.reviewCard(item.ref) ? '' : 'That card isn’t on screen any more.';
+  if (name === 'open') { openItem(item); return ''; }
+  if (name === 'switch') {
+    if (switchBlocked()) return switchBlocked();
+    // Only ever from this press. After the reload, the window opens where the thing is dealt with.
+    sessionStorage.setItem(GOTO_KEY, JSON.stringify({ scope: item.scope, type: item.type, ref: item.ref }));
+    await switchTo?.(item.scope);
+    return '';
+  }
+  let out;
+  if (name === 'done' || name === 'snooze') {
+    out = await alertsApi.act(`rem|${item.ref}`, name === 'done' ? 'dismiss' : 'snooze');
+    void alertCards.refresh();
+  } else if (name === 'not-enquiry') out = await bizPost('leads/dismiss', { id: item.ref });
+  else if (name === 'dismiss-failed') out = await dashboardApi.dismissFailed(item.ref);
+  await dashboard.refresh();
+  return out && !out.error && out.ok !== false ? '' : 'That didn’t work. It may already have been dealt with.';
+}
+
+/** After "Switch to …": finish the journey in the workspace just opened. */
+function arrive(scope) {
+  let goto = null;
+  try { goto = JSON.parse(sessionStorage.getItem(GOTO_KEY)); sessionStorage.removeItem(GOTO_KEY); } catch { /* nothing to do */ }
+  if (!goto || goto.scope !== scope) return;
+  if (['enquiry', 'signin', 'website'].includes(goto.type)) openItem({ ...goto, here: true });
+  else attentionPage.open();
+}
+
+const attentionPage = createAttentionPage({
+  root: $('attention'), data: dashboard, claude: () => claudeWord, act: onAttention, check: checkMail, blocked: switchBlocked,
+});
+$('attentionBtn').addEventListener('click', () => attentionPage.open());
+// The sidebar's count is the same list Home and the page show.
+function countAttention() {
+  const { attention } = dashboard.get();
+  const n = attention ? attentionList(attention, claudeWord).length : 0;
+  $('attCount').textContent = String(n);
+  $('attCount').hidden = !n;
+}
+dashboard.on(countAttention);
+
 // ---------------------------------------------------------------- one secondary page at a time
-const NAV = { memory: 'memoryBtn', activity: 'activityBtn', reminders: 'remindersBtn', settings: 'settingsBtn', business: 'businessBtn' };
-const pages = onePageAtATime({ memory: memoryPage, activity: activityPage, reminders: remindersPage, settings: settingsPage, business: businessPage }, { doc: document });
+const NAV = { attention: 'attentionBtn', memory: 'memoryBtn', activity: 'activityBtn', reminders: 'remindersBtn', settings: 'settingsBtn', business: 'businessBtn' };
+const pages = onePageAtATime({ attention: attentionPage, memory: memoryPage, activity: activityPage, reminders: remindersPage, settings: settingsPage, business: businessPage }, { doc: document });
 // The sidebar marks where you are: the open page, else Agenda or Home.
 function markNav() {
   const open = pages.openName();
@@ -388,9 +468,11 @@ async function start() {
   home.start();                       // after the menus: it needs to know the workspace
   dashboard.start();
   if (workspace) {
+    switchTo = workspace.switchTo;
     setWorkspaceLabel(workspace.label);
     businessPage.setContext(workspace);
     if (workspace.kind !== 'personal') setTimeout(autoWebsiteCheck, 4000);
+    arrive(workspace.id);
   }
   void showGoogle();
   let status;
@@ -402,6 +484,9 @@ async function start() {
   home.setOwner(status.owner?.name);
   ui.setClaude(status.claude);
   home.setClaude(status.claude);
+  claudeWord = status.claude;
+  countAttention();
+  attentionPage.refresh();
   setupModelMenu(status.model);
   pausedAtLoad = status.spend?.state === 'paused';
   paidKeys = !!status.voice?.paidKeys;
@@ -464,7 +549,7 @@ $('composer').addEventListener('submit', (e) => {
 // Keyboard (design-notes.md, Accessibility): Space talk/end/interrupt, Esc stop, C chat panel, / type.
 const keys = createKeyHandler({
   doc: document,
-  blocked: () => setup.visible || memoryPage.visible || activityPage.visible || statsEditor.visible || remindersPage.visible || settingsPage.visible || businessPage.visible || $('attDialog').open || !$('stopped').hidden,
+  blocked: () => setup.visible || attentionPage.visible || memoryPage.visible || activityPage.visible || statsEditor.visible || remindersPage.visible || settingsPage.visible || businessPage.visible || !$('stopped').hidden,
   controller: () => controller,
   ui,
   prime: () => voice?.mouth.prime(),

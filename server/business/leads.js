@@ -184,10 +184,14 @@ export function createLeads({ root = null, google, brain, business, now = () => 
     return { checkedAt: data.checkedAt || null, items, waiting: items.filter((i) => i.waiting).length, open: items.filter((i) => !i.answered).length };
   }
 
+  /** The emails marked "Not an enquiry": another workspace's copy of one is hidden too. */
+  const dismissedIds = () => { sameAccount(); return data.leads.filter((l) => l.dismissed).map((l) => l.id); };
+
   const find = (id) => { sameAccount(); return data.leads.find((l) => l.id === String(id) && !l.dismissed); };
 
   return {
     view,
+    dismissedIds,
     /** Look at the inbox (reused if checked in the last 10 minutes, unless forced). */
     async refresh({ force = false } = {}) {
       sameAccount();

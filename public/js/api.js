@@ -234,7 +234,9 @@ async function call(pathName, body = {}) {
 /** Home and the Agenda page. `view`: 'workspace' or 'everything'. Neither calls Claude. */
 export const dashboardApi = {
   agenda: (view) => call('/api/agenda', { view }),
-  attention: (view) => call('/api/attention', { view }),
+  // The window's id marks which waiting approval cards are its own.
+  attention: (view) => call('/api/attention', { view, sessionId }),
+  dismissFailed: (actionId) => call('/api/attention/dismiss-failed', { actionId }),
 };
 export const alertsApi = {
   poll: () => call('/api/alerts/poll'),

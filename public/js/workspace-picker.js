@@ -27,7 +27,7 @@ function fill(select, rows, value) {
 }
 
 /**
- * Load the list and wire the menus. Resolves { id, kind, label } for the open workspace,
+ * Load the list and wire the menus. Resolves { id, kind, label, switchTo(scope) } for the open workspace,
  * or null if the server can't be asked (it then uses the last one picked).
  */
 export async function setupWorkspacePicker({ workspaceSel, projectSel, projectPick, onProblem = () => {} }) {
@@ -52,5 +52,5 @@ export async function setupWorkspacePicker({ workspaceSel, projectSel, projectPi
   projectSel.addEventListener('change', () => pick(projectSel.value ? `${wsId}/${projectSel.value}` : wsId));
 
   const project = ws.projects.find((p) => p.id === projectId);
-  return { id, kind: ws.kind, label: project ? `${ws.name} / ${project.name}` : ws.name };
+  return { id, kind: ws.kind, label: project ? `${ws.name} / ${project.name}` : ws.name, switchTo: pick };
 }

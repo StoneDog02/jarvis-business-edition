@@ -20,7 +20,7 @@ import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
 import { createGoogleProfiles } from './google-profiles.js';
 import { createAgenda } from './agenda.js';
-import { createDashboard } from './dashboard.js';
+import { createDashboard, mailboxOf } from './dashboard.js';
 import { createApprovals, approvalAnswer, APPROVAL_MS, TIMED_OUT_LINE, KINDS } from './approvals.js';
 import { createActivity, activityRow } from './activity.js';
 import { notePeople, addressesIn } from './tools/people.js';
@@ -553,7 +553,20 @@ export function createApp({
       }
     },
     'leads/save': async (body, { leads }) => { const out = leads.saveDraft(String(body.id || ''), body.text); return [out.ok ? 200 : 409, out]; },
-    'leads/dismiss': async (body, { leads }) => { const out = leads.dismiss(String(body.id || '')); return [out.ok ? 200 : 409, out]; },
+    'leads/dismiss': async (body, { leads, scope }) => {
+      const id = String(body.id || '');
+      const out = leads.dismiss(id);
+      // The same email in the same mailbox, saved by another workspace or project, goes too. Matched
+      // on the mailbox and the email's own id, never on who it is from or what it is called.
+      if (out.ok) {
+        const mailbox = mailboxOf(accounts, scope.id);
+        for (const other of workspaces.list().flatMap((w) => [w.id, ...w.projects.map((x) => `${w.id}/${x.id}`)])) {
+          const ctx = contextFor(other);
+          if (other !== scope.id && ctx.scope.kind !== 'personal' && mailboxOf(accounts, other) === mailbox) ctx.leads.dismiss(id);
+        }
+      }
+      return [out.ok ? 200 : 409, out];
+    },
     'leads/send': async (body, { leads, scope }) => {
       // Puts the approval card up in this window, exactly like "reply to ..." by voice. Nothing is sent here.
       const target = leads.replyTarget(String(body.id || ''));
@@ -1107,12 +1120,21 @@ export function createApp({
             return;
           }
           // ---- Home and the Agenda page: no Claude, no Gmail (server/dashboard.js)
+          case '/api/attention/dismiss-failed': {
+            // Clears a card that didn't go through, from a window that isn't its own. Cancel only:
+            // nothing here can approve or retry. Only for this workspace's own cards.
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { kind: 'scope' }); return; }
+            const ok = approvals.dismissFailed(String(body.actionId || ''), scope.id);
+            send(res, ok ? 200 : 409, ok ? { ok: true } : { kind: 'gone' });
+            return;
+          }
           case '/api/agenda':
           case '/api/attention': {
             const scope = scopeOf(body);
             if (!scope) { send(res, 400, { kind: 'scope' }); return; }
             const view = body.view === 'everything' ? 'everything' : 'workspace';
-            send(res, 200, await dashboard[url.pathname.slice('/api/'.length)](scope.id, view));
+            send(res, 200, await dashboard[url.pathname.slice('/api/'.length)](scope.id, view, String(body.sessionId || '')));
             return;
           }
           case '/api/reminders/list': {

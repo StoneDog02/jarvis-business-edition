@@ -436,10 +436,24 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
   /** Cards still wanting an answer, for "Needs attention": their names only. */
   function open() {
     return [...actions.values()].filter((a) => { if (lapsed(a)) expire(a); return stillOpen(a); })
-      .map((a) => ({ id: a.id, kind: a.kind, title: KINDS[a.kind].title, scope: a.scope, state: a.state }));
+      .map((a) => ({ id: a.id, kind: a.kind, title: KINDS[a.kind].title, scope: a.scope, state: a.state, sessionId: a.sessionId, proposedAt: a.proposedAt, expiresAt: a.expiresAt }));
   }
 
-  return { open, dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText, noted };
+  /**
+   * A card that didn't go through, cleared from the Attention page (its own window may be long
+   * gone). It can only ever cancel: a waiting, running or finished card is left alone.
+   */
+  function dismissFailed(actionId, scope) {
+    const a = actions.get(actionId);
+    if (!a || a.state !== 'failed' || a.closed || (a.scope || 'personal') !== scope) return false;
+    a.state = 'cancelled';
+    a.cancel = { at: now(), by: 'click', reason: 'no' };
+    save(a); log(a, 'cancelled');
+    onNote(a.sessionId, `The owner dismissed the failed approval card for ${noted(a)}, so ${KINDS[a.kind].nothing}.`);
+    return true;
+  }
+
+  return { open, dismissFailed, dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText, noted };
 }
 
 // ---------------------------------------------------------------- the Activity record (AC-35)

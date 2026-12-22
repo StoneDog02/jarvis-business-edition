@@ -4,6 +4,7 @@
 import { comingReminders, dayEntries, nextUp, untilText, dayName } from './context.js';
 import { RESTART_MESSAGE } from './dashboard-data.js';
 import { el, button, clock, tagFor, entryRow, calendarProblems } from './day-rows.js';
+import { attentionList, ago } from './attention.js';
 
 const $ = (id) => document.getElementById(id);
 const SHOWN = 3;            // things on the Needs attention card
@@ -14,23 +15,16 @@ export function greeting(date = new Date()) {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-const ago = (ms, now) => {
-  const mins = Math.max(0, Math.round((now - ms) / 60000));
-  if (mins < 60) return mins < 2 ? 'just now' : `${mins} min ago`;
-  return mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
-};
-
 /**
  * @param data           dashboard-data.js
  * @param scope          () => the open workspace or project id
- * @param onOpen         (what: 'reminders' | 'agenda' | 'google' | 'setup' | 'approval' | 'leads' | 'website') => {}
+ * @param onOpen         (what: 'reminders' | 'agenda' | 'attention' | 'item', item?) => {}
  * @param checkEnquiries () => Promise: the one thing here that asks Claude
  */
 export function createHome({ data, scope, onOpen, checkEnquiries }) {
   let name = '';
   let claude = '';
   let checking = false;
-  const all = $('attDialog');
 
   function greet() {
     const now = new Date();
@@ -60,35 +54,23 @@ export function createHome({ data, scope, onOpen, checkEnquiries }) {
     box.appendChild(line);
   }
 
-  /** One thing that needs doing. Those this window can act on are buttons. */
+  /** One thing that needs doing. app.js decides where pressing it goes. */
   function item(i, view) {
-    const target = { reminder: 'reminders', approval: 'approval', signin: 'google', enquiry: 'leads', website: 'website', claude: 'setup' }[i.type];
-    const can = i.here || i.type === 'reminder';
-    const node = can ? button(`att ${i.type}`, '', () => { all.close(); onOpen(target); }) : el('div', `att ${i.type}`);
+    const node = button(`att k-${i.type}`, '', () => onOpen('item', i));
     node.append(el('span', 'attwhat', i.detail), el('span', 'atttext', i.title));
     // Said when it isn't this window's own, so it is clear where to go.
     if (i.context && (view === 'everything' || !i.here)) node.appendChild(el('span', `tag ws-${String(i.scope).split('/')[0]}`, i.context));
-    node.title = can ? i.title : `${i.title} — switch to ${i.context} to open it`;
+    node.title = i.title;
     return node;
-  }
-
-  function things(s) {
-    const items = [...(s.attention?.items || [])];
-    if (claude && claude !== 'ok') items.unshift({ type: 'claude', detail: 'Claude', title: 'Jarvis can’t reach Claude with this key.', here: true });
-    return items;
   }
 
   function drawAttention(s, now) {
     const box = $('homeAttention');
     box.textContent = '';
-    const items = things(s);
+    const items = attentionList(s.attention, claude);
     if (!items.length) box.appendChild(el('p', 'dim', s.attention ? 'Nothing needs you right now.' : s.restart ? RESTART_MESSAGE : s.failed.attention ? 'I couldn’t check just now.' : 'Checking…'));
     else box.append(...items.slice(0, SHOWN).map((i) => item(i, s.view)));
-    if (items.length > SHOWN) box.appendChild(button('quiet more', `View all ${items.length}`, () => all.showModal()));
-    const list = $('attList');
-    list.textContent = '';
-    list.append(...items.map((i) => item(i, s.view)));
-    if (!items.length && all.open) all.close();
+    if (items.length > SHOWN) box.appendChild(button('quiet more', `View all ${items.length}`, () => onOpen('attention')));
 
     // Enquiries are only as fresh as the last check, so say when that was.
     const note = $('enquiryNote');
@@ -146,7 +128,6 @@ export function createHome({ data, scope, onOpen, checkEnquiries }) {
   }
 
   data.on(draw);
-  $('attClose').addEventListener('click', () => all.close());
 
   return {
     start: draw,

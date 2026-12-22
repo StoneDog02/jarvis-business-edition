@@ -663,7 +663,7 @@ export function createAlerts({ root = null, reminders, settings, google, now = D
     }
     const x = target(key);
     if (!x) return { ok: false };
-    const live = x.kind === 'reminder' ? ['showing', 'missed', 'snoozed'].includes(x.r.state) : ['showing', 'open', 'missed', 'snoozed'].includes(x.rec.state);
+    const live = x.kind === 'reminder' ? ['showing', 'missed', 'snoozed'].includes(x.r.state) || (x.r.state === 'pending' && x.r.dueAt <= t) : ['showing', 'open', 'missed', 'snoozed'].includes(x.rec.state);
     if (!live) return { ok: false, key, state: x.kind === 'reminder' ? x.r.state : x.rec.state };
     if (action === 'dismiss' || action === 'join') {
       if (x.kind === 'reminder') reminders.update(x.r, { state: 'dismissed', doneAt: t });

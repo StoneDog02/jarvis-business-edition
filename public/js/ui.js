@@ -674,6 +674,20 @@ export function createUI({ engine, stage, settings, onAction }) {
       tx.appendChild(w);
     },
     cycleMode() { setMode(nextMode(mode)); },
+    /**
+     * "Review": bring the waiting card into view. Focus goes to the card itself, never to Approve or
+     * any other button, so a stray Enter or Space can't commit anything.
+     */
+    reviewCard(actionId) {
+      const card = $('actionCard');
+      if (card.hidden || card.dataset.action !== actionId) return false;
+      setMode('open', { remember: false });
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest' });
+      card.scrollTop = 0;
+      return true;
+    },
     setMode,
     refresh: render,
   };

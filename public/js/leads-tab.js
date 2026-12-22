@@ -35,10 +35,12 @@ export function createLeadsTab({ sessionId, onCards }) {
   return {
     id: 'leads',
     label: 'Leads',
+    /** From Attention: open this enquiry. It only shows what is saved: no draft, no check. */
+    show(id) { st.open = id; st.linked = true; },
     async load(_s, api) {
       const out = await api.bizPost('leads/list');
       st.view = out;
-      if (!out.checkedAt) void refresh(api, false);
+      if (!out.checkedAt && !st.linked) void refresh(api, false);
     },
     render(_s, api) {
       const { esc } = api;
@@ -76,6 +78,11 @@ export function createLeadsTab({ sessionId, onCards }) {
           </div>`;
       }).join('');
       return `${head}${v.waiting ? `<p class="note"><b>${v.waiting} waiting over a day.</b> A quick reply wins more work.</p>` : ''}<div class="leadlist">${rows}</div>`;
+    },
+    after(sheet) {
+      if (!st.linked || !st.view?.items?.length) return;
+      st.linked = false;
+      sheet.querySelector(`[data-id="${CSS.escape(st.open)}"]`)?.closest('.lead-row')?.scrollIntoView({ block: 'nearest' });
     },
     async onAct(act, b, _s, api) {
       const id = b.dataset.id;
