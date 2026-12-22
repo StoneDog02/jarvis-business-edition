@@ -19,6 +19,7 @@
 // places, guests) is never saved; it comes from the latest calendar read, kept in working memory.
 // The logs get kinds and counts only.
 
+import { VOICE_PROVIDERS, FISH_MODELS, DEFAULT_FISH_MODEL } from '../public/js/voice/providers.js';
 import { assistantName, cleanAssistantName, cleanFullName, DEFAULT_ASSISTANT_NAME, DEFAULT_ASSISTANT_FULL_NAME, withoutName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,6 +47,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   monthlyLimit: 20, voicePer1kChars: DEFAULT_VOICE_PER_1K_CHARS, listenPerMinute: DEFAULT_LISTEN_PER_MINUTE,
   // Who the assistant is (public/js/identity.js).
   assistantName: DEFAULT_ASSISTANT_NAME, assistantFullName: DEFAULT_ASSISTANT_FULL_NAME,
+  // The voice. '' means never chosen: server/app.js fills it in once, and from then on only the
+  // saved choice counts. fishTested: the voice and model that last passed "Test voice".
+  voiceProvider: '', fishVoiceId: '', fishModel: DEFAULT_FISH_MODEL, fishTested: '',
 });
 export const HEADS_UP_CHOICES = [5, 10, 15, 30];
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -60,6 +64,10 @@ function moneyValue(k, v) {
   return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10000) / 10000 : null;
 }
 function validValue(k, v) {
+  if (k === 'voiceProvider') return VOICE_PROVIDERS.includes(v) ? v : null;
+  if (k === 'fishModel') return FISH_MODELS.includes(v) ? v : null;
+  if (k === 'fishVoiceId') return /^([A-Za-z0-9_-]{8,64})?$/.test(String(v)) ? String(v) : null;
+  if (k === 'fishTested') return /^[A-Za-z0-9_|-]{0,90}$/.test(String(v)) ? String(v) : null;
   if (k === 'assistantName') return cleanAssistantName(v);
   if (k === 'assistantFullName') return cleanFullName(v);
   if (k === 'headsUpMinutes') return HEADS_UP_CHOICES.includes(Number(v)) ? Number(v) : null;

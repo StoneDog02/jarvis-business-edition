@@ -32,9 +32,10 @@ export function createBusinessApi(ctx) {
         return [500, { ok: false, kind: 'save' }];
       }
       ctx.reload();      // new keys work straight away, no restart
+      ctx.onKeysSaved?.(out.saved);
       return [200, { ok: true, saved: out.saved }];
     },
-    'setup/check': async (_body, ws) => [200, await checkSetup(ctx.config(), ctx.checks(ws))],
+    'setup/check': async (_body, ws) => [200, await checkSetup(ctx.config(), ctx.checks(ws), { voice: ctx.voiceChoice?.() })],
     // ---- Feature 3: the About your business page
     'about/get': async (_body, ws) => [200, { about: ws.business.about(), sections: ABOUT_SECTIONS, site: ws.business.site(), business: ws.business.owner().business }],
     'about/save': async (body, ws) => {

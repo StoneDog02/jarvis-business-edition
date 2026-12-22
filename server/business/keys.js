@@ -15,6 +15,7 @@ export const PASTE_KEYS = {
   ANTHROPIC_API_KEY: { label: 'Claude key', test: (v) => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v) },
   ELEVENLABS_API_KEY: { label: 'ElevenLabs key', test: (v) => /^(sk_)?[A-Za-z0-9]{24,}$/.test(v) },
   ELEVENLABS_VOICE_ID: { label: 'ElevenLabs voice', test: (v) => /^[A-Za-z0-9]{10,40}$/.test(v) },
+  FISH_API_KEY: { label: 'Fish Audio key', test: (v) => /^[A-Za-z0-9_-]{16,128}$/.test(v) },
   DEEPGRAM_API_KEY: { label: 'Deepgram key', test: (v) => /^[A-Za-z0-9]{32,64}$/.test(v) },
 };
 

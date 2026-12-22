@@ -2,7 +2,7 @@
 // Keys stay here; the browser only ever learns whether a key is present and working.
 
 import { cutText } from './text.js';
-import { setIdentity, assistantName, assistantFullName } from '../public/js/identity.js';
+import { setIdentity, assistantName, assistantFullName, spokenName } from '../public/js/identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -11,6 +11,9 @@ import { execFile } from 'node:child_process';
 import { PROJECT_DIR, readConfig, MODEL_CHOICES, readHelpUrl } from './config.js';
 import { createBrain, classifyError, MAX_CALLS_PER_REPLY } from './brain.js';
 import { createElevenLabs } from './voice-elevenlabs.js';
+import { createFish } from './voice-fish.js';
+import { redact } from './redact.js';
+import { VOICE_PROVIDERS, PROVIDER_LABELS, FISH_MODELS } from '../public/js/voice/providers.js';
 import { createSessions } from './conversation.js';
 import { createLogs } from './logs.js';
 import { ENV_TEMPLATE } from './env-template.js';
@@ -125,7 +128,8 @@ export function createApp({
   loadSettings = readSettings,
   makeBrain = (cfg) => createBrain(cfg),
   makeVoice = (cfg) => createElevenLabs(cfg),
-  logs = createLogs(),
+  makeFish = (cfg, prefs) => createFish(cfg, prefs),
+  logs: rawLogs = createLogs(),
   fetchImpl = globalThis.fetch,
   openEnv = openEnvInTextEdit,
   port = 8766,
@@ -186,9 +190,23 @@ export function createApp({
 } = {}) {
   setIdentity(alertSettings.get());
   let services = null;
+  // Keys never reach the error log, whatever a service puts in its message.
+  const secrets = () => { const c = services?.config || {}; return [c.anthropicKey, c.elevenKey, c.fishKey, c.deepgramKey]; };
+  const logs = { ...rawLogs, error: (where, err) => rawLogs.error(where, redact(err?.stack || err, secrets())) };
+  const fishPrefs = () => { const s = alertSettings.get(); return { voiceId: s.fishVoiceId, model: s.fishModel }; };
+  const fishFingerprint = () => { const p = fishPrefs(); return `${p.voiceId}|${p.model}`; };
+  /** The saved choice: 'mac', 'elevenlabs' or 'fish'. Never worked out from which keys exist. */
+  const voiceChoice = () => alertSettings.get().voiceProvider || 'mac';
   function reload() {
     const config = loadSettings();
-    services = { config, brain: meteredBrain(makeBrain(config)), voice: meteredVoice(makeVoice(config)), checked: null };
+    const voices = {
+      elevenlabs: meteredVoice(makeVoice(config), (text) => spend.addVoiceChars(text.length)),
+      fish: meteredVoice(makeFish(config, fishPrefs), (text, fish) => { if (fish.model() !== 's3-pro-free') spend.addFishBytes(Buffer.byteLength(text)); }),
+    };
+    // Only the chosen provider is ever called: a failure never moves on to another paid one.
+    services = { config, brain: meteredBrain(makeBrain(config)), voices, get voice() { return voices[voiceChoice() === 'fish' ? 'fish' : 'elevenlabs']; }, checked: null };
+    // Once, for a copy that has never saved a choice: keep the voice it has been using.
+    if (!alertSettings.get().voiceProvider) alertSettings.set({ voiceProvider: voices.elevenlabs.enabled ? 'elevenlabs' : 'mac' });
     return services;
   }
   /**
@@ -212,16 +230,18 @@ export function createApp({
       },
     };
   }
-  /** ElevenLabs: refused at 100% (the page then uses the Mac's voice); characters counted otherwise. */
-  function meteredVoice(inner) {
+  /** A paid voice: refused at 100% (the page then uses the Mac's voice); usage counted otherwise. */
+  function meteredVoice(inner, count) {
     return {
       get enabled() { return inner.enabled; },
       warm: () => inner.warm?.(),
       checkKey: () => inner.checkKey(),
+      check: () => inner.check?.(),
+      model: () => inner.model?.(),
       async speak(text, signal) {
         if (spend.blocked()) return { ok: false, kind: 'paused' };
         const out = await inner.speak(text, signal);
-        if (out.ok) spend.addVoiceChars(text.length);
+        if (out.ok) count(text, inner);
         return out;
       },
     };
@@ -368,9 +388,10 @@ export function createApp({
   async function status(recheck) {
     if (recheck) reload();
     const s = services;
+    const choice = voiceChoice();
     if (!s.checked) {
       const [claude, voice, ears] = await Promise.all([
-        s.brain.checkKey(), s.voice.checkKey(), fakeEars ? 'ok' : s.config.deepgramKey ? checkEarsKey(s.config.deepgramKey) : 'missing',
+        s.brain.checkKey(), choice === 'mac' ? 'missing' : s.voice.checkKey(), fakeEars ? 'ok' : s.config.deepgramKey ? checkEarsKey(s.config.deepgramKey) : 'missing',
       ]);
       s.checked = { claude, voice, ears };
     }
@@ -378,17 +399,19 @@ export function createApp({
     // `paidKeys` tells it whether that will change once paid requests are allowed again.
     const paused = spend.blocked();
     const fluxKey = fakeEars || !!s.config.deepgramKey;
+    // Fish stays selected even when it isn't working, so the page can say so and offer the Mac voice.
+    const premium = !paused && (choice === 'fish' || (choice === 'elevenlabs' && s.voice.enabled));
     return {
       claude: s.checked.claude,
       model: s.config.model,
       voice: {
-        premium: s.voice.enabled && !paused, status: s.checked.voice, provider: s.voice.enabled && !paused ? 'elevenlabs' : 'browser',
+        premium, status: s.checked.voice, provider: premium ? choice : 'browser', selected: choice,
         // Voice in: natural listening (Deepgram Flux) when its key is there, Chrome's otherwise.
         ears: { flux: fluxKey && !paused, status: s.checked.ears },
-        paidKeys: s.voice.enabled || fluxKey,
+        paidKeys: (choice !== 'mac' && s.voice.enabled) || fluxKey,
       },
       spend: spend.view(),
-      keyNames: { claude: 'ANTHROPIC_API_KEY', voice: 'ELEVENLABS_API_KEY' },
+      keyNames: { claude: 'ANTHROPIC_API_KEY', voice: choice === 'fish' ? 'FISH_API_KEY' : 'ELEVENLABS_API_KEY' },
       // Business Edition: the setup screen asks for these first.
       owner: (({ name, business }) => ({ name, business }))(profile.get()),
       canSaveKeys: !!envPath,
@@ -427,6 +450,7 @@ export function createApp({
     claudeModel: () => services.brain.checkKey(),
     voice: makeElevenCheck(fetchImpl),
     voiceModel: () => services.voice.checkKey(),
+    fish: () => services.voices.fish.checkKey(),
     ears: (key) => checkEarsKey(key),
     google: () => googleStatus(scope),
   });
@@ -606,7 +630,13 @@ export function createApp({
     },
   };
   const businessApi = createBusinessApi({
-    profile, envPath, logs, reload: () => reload(), brain: () => services.brain, webFetch, webRender, helpUrl,
+    profile, envPath, logs, reload: () => reload(),
+    voiceChoice,
+    onKeysSaved: (saved) => {
+      if (saved.includes('FISH_API_KEY')) alertSettings.set({ fishTested: '' });
+      // Adding an ElevenLabs key while on the Mac voice chooses ElevenLabs, and that choice is saved.
+      if (saved.includes('ELEVENLABS_API_KEY') && voiceChoice() === 'mac') { alertSettings.set({ voiceProvider: 'elevenlabs' }); forgetChecks(); }
+    }, brain: () => services.brain, webFetch, webRender, helpUrl,
     config: () => services.config,
     checks: (ws) => (setupChecks === 'real' ? realChecks(ws?.scope.id) : (setupChecks && typeof setupChecks === 'object' ? setupChecks : FAKE_CHECKS)),
     features: { ...leadHandlers, ...websiteHandlers, ...quoteHandlers, ...privacyHandlers, ...businessFeatures },
@@ -956,25 +986,83 @@ export function createApp({
     res.end();
   }
 
-  // ---- POST /api/tts: premium voice audio (MP3), streamed.
-  async function tts(req, res, body) {
-    const text = cutText(String(body.text || '').trim(), MAX_TEXT);
-    const { voice } = services;
-    if (!voice.enabled) { send(res, 409, { kind: 'off' }); return; }
-    if (!text) { send(res, 400, { kind: 'empty' }); return; }
+  // ---- POST /api/tts: premium voice audio (MP3), streamed as it arrives.
+  /** Send one provider's audio to the page. `done` runs only when all of it was passed on. */
+  async function sendSpeech(res, voice, label, text, done) {
     const abort = new AbortController();
+    // The page stopping (an interruption) cancels the request to the voice service too.
     res.on('close', () => { if (!res.writableFinished) abort.abort(); });
     const out = await voice.speak(text, abort.signal);
     if (!out.ok) {
       if (out.kind === 'paused') { send(res, 409, { kind: 'paused' }); return; }   // monthly limit (AC-46)
       if (out.kind !== 'aborted') {
-        logs.error('tts', `ElevenLabs ${out.status || ''} ${out.kind}: ${out.detail || out.error || ''}`);
+        logs.error('tts', `${label} ${out.status || ''} ${out.kind}: ${out.detail || out.error || ''}`);
         send(res, 502, { kind: out.kind });
       }
       return;
     }
     res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' });
-    Readable.fromWeb(out.body).on('error', () => res.destroy()).pipe(res);
+    let bytes = 0;
+    Readable.fromWeb(out.body)
+      .on('data', (chunk) => { bytes += chunk.length; })
+      .on('end', () => { if (bytes && !abort.signal.aborted) done?.(); })
+      .on('error', (err) => { if (!abort.signal.aborted) logs.error('tts', `${label} stream broke: ${err.message}`); res.destroy(); })
+      .pipe(res);
+  }
+
+  async function tts(req, res, body) {
+    const text = cutText(String(body.text || '').trim(), MAX_TEXT);
+    const choice = voiceChoice();
+    const { voice } = services;
+    if (choice === 'mac' || (choice === 'elevenlabs' && !voice.enabled)) { send(res, 409, { kind: 'off' }); return; }
+    if (!text) { send(res, 400, { kind: 'empty' }); return; }
+    await sendSpeech(res, voice, PROVIDER_LABELS[choice], text);
+  }
+
+  // ---- /api/voice/...: the Voice section of Settings. Keys are only ever reported as present.
+  const voiceView = () => ({
+    provider: voiceChoice(),
+    elevenlabs: { hasKey: !!services.config.elevenKey },
+    fish: {
+      hasKey: !!services.config.fishKey, voiceId: alertSettings.get().fishVoiceId, model: alertSettings.get().fishModel, models: FISH_MODELS,
+      tested: alertSettings.get().fishTested === fishFingerprint(),
+    },
+  });
+  const forgetChecks = () => { services.checked = null; };
+
+  async function voiceApi(name, req, res, body) {
+    if (name === 'get') { send(res, 200, voiceView()); return; }
+    if (name === 'fish') {
+      const changes = {};
+      if (typeof body.voiceId === 'string') changes.fishVoiceId = body.voiceId.trim();
+      if (typeof body.model === 'string') changes.fishModel = body.model;
+      const out = alertSettings.set(changes);
+      forgetChecks();
+      send(res, out.ok ? 200 : 400, { ok: out.ok, ...(out.field ? { field: out.field } : {}), ...voiceView() });
+      return;
+    }
+    if (name === 'check') { send(res, 200, await services.voices.fish.check()); return; }
+    // A short sentence with the saved Fish settings, whichever voice is selected.
+    if (name === 'test') {
+      const tried = fishFingerprint();
+      await sendSpeech(res, services.voices.fish, PROVIDER_LABELS.fish, `Hi, I’m ${spokenName(assistantName())}. This is how I’ll sound.`,
+        () => alertSettings.set({ fishTested: tried }));
+      return;
+    }
+    if (name === 'select') {
+      if (!VOICE_PROVIDERS.includes(body.provider)) { send(res, 400, { ok: false, kind: 'bad' }); return; }
+      // Fish can be chosen once its key and voice are in and a test has played.
+      if (body.provider === 'fish') {
+        const kind = !services.config.fishKey ? 'key' : !alertSettings.get().fishVoiceId ? 'bad-voice'
+          : alertSettings.get().fishTested !== fishFingerprint() ? 'untested' : '';
+        if (kind) { send(res, 409, { ok: false, kind, ...voiceView() }); return; }
+      }
+      const out = alertSettings.set({ voiceProvider: body.provider });
+      forgetChecks();
+      send(res, out.ok ? 200 : 500, { ok: out.ok, ...voiceView() });
+      return;
+    }
+    send(res, 404, { error: 'not found' });
   }
 
   async function handle(req, res) {
@@ -1008,6 +1096,8 @@ export function createApp({
         switch (url.pathname) {
           case '/api/chat': await chat(req, res, body); return;
           case '/api/tts': await tts(req, res, body); return;
+          case '/api/voice/get': case '/api/voice/fish': case '/api/voice/check': case '/api/voice/test': case '/api/voice/select':
+            await voiceApi(url.pathname.slice('/api/voice/'.length), req, res, body); return;
           case '/api/spoken': {
             const convo = sessions.get(body.sessionId);
             const replyId = Number(body.replyId);
@@ -1196,7 +1286,9 @@ export function createApp({
             return;
           }
           case '/api/settings/set': {
-            const out = alertSettings.set(body.changes && typeof body.changes === 'object' ? body.changes : {});
+            const changes = { ...(body.changes && typeof body.changes === 'object' ? body.changes : {}) };
+            for (const k of ['voiceProvider', 'fishVoiceId', 'fishModel', 'fishTested']) delete changes[k];
+            const out = alertSettings.set(changes);
             setIdentity(alertSettings.get());
             send(res, out.ok ? 200 : 400, { ...out, spend: spend.view() });
             return;

@@ -2,7 +2,7 @@
 // The audio plays inside Chrome, so Chrome's echo cancellation can remove it from the
 // microphone (AC-8), and its real loudness drives the presence while speaking (AC-12).
 
-export function createPremiumMouth({ fetchSpeech }) {
+export function createPremiumMouth({ fetchSpeech, name = 'elevenlabs' }) {
   let handlers = {};
   let nextId = 1;
   let generation = 0;
@@ -73,7 +73,7 @@ export function createPremiumMouth({ fetchSpeech }) {
   }
 
   return {
-    name: 'elevenlabs',
+    name,
     echoCancelled: true,
     setHandlers(h) { handlers = h; },
     /** Call from a click or key press: browsers only allow sound after one. */

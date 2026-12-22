@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeJsonFile } from './reminders.js';
-import { claudeCost, voiceCost, listenCost, DEFAULT_VOICE_PER_1K_CHARS, DEFAULT_LISTEN_PER_MINUTE, VOICE_PRICES_CHECKED } from './prices.js';
+import { claudeCost, voiceCost, fishCost, listenCost, DEFAULT_VOICE_PER_1K_CHARS, DEFAULT_LISTEN_PER_MINUTE, VOICE_PRICES_CHECKED } from './prices.js';
 
 export const WARN_AT = 0.8;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -38,7 +38,7 @@ export function dollars(n) {
   return Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`;
 }
 
-const emptyMonth = (month) => ({ month, claude: {}, voiceChars: 0, listenSeconds: 0, warnedAt: null, override: null, testDollars: 0 });
+const emptyMonth = (month) => ({ month, claude: {}, voiceChars: 0, fishBytes: 0, listenSeconds: 0, warnedAt: null, override: null, testDollars: 0 });
 const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 
 /** A month file as read from disk: only known fields, numbers only. */
@@ -50,6 +50,7 @@ function cleanMonth(raw, month) {
     out.claude[model] = { input: num(c.input), cacheRead: num(c.cacheRead), cacheWrite: num(c.cacheWrite), output: num(c.output), calls: num(c.calls), dollars: num(c.dollars) };
   }
   out.voiceChars = num(raw.voiceChars);
+  out.fishBytes = num(raw.fishBytes);
   out.listenSeconds = num(raw.listenSeconds);
   out.warnedAt = typeof raw.warnedAt === 'string' ? raw.warnedAt : null;
   out.override = raw.override && typeof raw.override.at === 'string' ? { at: raw.override.at } : null;
@@ -88,7 +89,7 @@ export function createSpendMeter({ root = null, settings, now = Date.now, logs =
     const s = current();
     const cfg = settings.get();
     const claude = Object.values(s.claude).reduce((sum, c) => sum + c.dollars, 0) + s.testDollars;
-    const voice = voiceCost(s.voiceChars, cfg.voicePer1kChars) + listenCost(s.listenSeconds, cfg.listenPerMinute);
+    const voice = voiceCost(s.voiceChars, cfg.voicePer1kChars) + fishCost(s.fishBytes) + listenCost(s.listenSeconds, cfg.listenPerMinute);
     const total = claude + voice;
     const limit = cfg.monthlyLimit;
     // `used` is worked out from the total in cents, so the chip, the % and the pause always agree.
@@ -116,6 +117,8 @@ export function createSpendMeter({ root = null, settings, now = Date.now, logs =
     },
     /** Characters sent to ElevenLabs to be spoken. */
     addVoiceChars(n) { if (num(n)) { current().voiceChars += Math.round(n); save(); } },
+    /** Bytes of text sent to Fish Audio's paid model. */
+    addFishBytes(n) { if (num(n)) { current().fishBytes += Math.round(n); save(); } },
     /** Seconds of audio streamed to Deepgram. */
     addListenSeconds(sec) { if (num(sec)) { current().listenSeconds += sec; save(); } },
 

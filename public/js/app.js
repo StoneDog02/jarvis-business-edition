@@ -16,7 +16,7 @@ import { createSettings } from './chat-mode.js';
 import { createUI } from './ui.js';
 import { createGoogleTab, googleStatus } from './google-tab.js';
 import { createConversation } from './conversation.js';
-import { chooseVoice, wantsFlux } from './voice/index.js';
+import { chooseVoice, voiceFor, wantsFlux } from './voice/index.js';
 import { browserEarSupported } from './voice/browser.js';
 import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi, dashboardApi } from './api.js';
 import { chipLook, voicesNeedReload } from './spend-notes.js';
@@ -403,8 +403,7 @@ const setup = createSetup({
   settings,
   onDone(status) {
     // A premium voice key added during setup means a different voice provider: start fresh.
-    const nowPremium = status && status.voice && status.voice.premium && status.voice.status === 'ok';
-    if (provider && (nowPremium ? 'elevenlabs' : 'browser') !== provider) { location.reload(); return; }
+    if (provider && voiceFor(status) !== provider) { location.reload(); return; }
     // The same for a natural listening key added (or fixed) during setup.
     if (provider && wantsFlux(status) !== fluxWanted) { location.reload(); return; }
     ui.welcome(EXAMPLES);

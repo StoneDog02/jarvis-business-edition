@@ -1,6 +1,5 @@
 // The swappable voice layer. Picks the providers from what the server reports:
-// - voice out: premium (ElevenLabs) when ELEVENLABS_API_KEY is in .env and works, otherwise
-//   the free built-in Mac voice;
+// - voice out: the provider saved in Settings (Built-in Mac, ElevenLabs or Fish Audio);
 // - voice in: natural listening (Deepgram Flux, through the local server) when
 //   DEEPGRAM_API_KEY is in .env and works, with Chrome's built-in listening as the fallback;
 //   otherwise Chrome's listening alone.
@@ -18,8 +17,20 @@ export function wantsFlux(status) {
   return !!(ears && ears.flux && ears.status !== 'invalid' && ears.status !== 'missing');
 }
 
+/**
+ * Which voice the window should use: 'browser', 'elevenlabs' or 'fish', from the saved choice.
+ * A broken ElevenLabs voice uses the Mac's (as before). A broken Fish voice stays Fish: the
+ * conversation says so, and the owner can switch to the Mac voice themselves.
+ */
+export function voiceFor(status) {
+  const v = status?.voice;
+  if (!v?.premium) return 'browser';
+  if (v.provider === 'fish') return 'fish';
+  return v.status === 'invalid' || v.status === 'bad-voice' ? 'browser' : 'elevenlabs';
+}
+
 export function chooseVoice(status, { onEarsFallback } = {}) {
-  const premium = !!(status && status.voice && status.voice.premium && status.voice.status !== 'invalid' && status.voice.status !== 'bad-voice');
+  const provider = voiceFor(status);
   const mic = createMic();
   let ear = createBrowserEar();
   if (wantsFlux(status)) {
@@ -36,9 +47,9 @@ export function chooseVoice(status, { onEarsFallback } = {}) {
     ear = createEarWithFallback({ primary: flux, backup: ear, onFallback: onEarsFallback });
   }
   return {
-    mouth: premium ? createPremiumMouth({ fetchSpeech }) : createBrowserMouth(),
+    mouth: provider === 'browser' ? createBrowserMouth() : createPremiumMouth({ fetchSpeech, name: provider }),
     ear,
     mic,
-    provider: premium ? 'elevenlabs' : 'browser',
+    provider,
   };
 }

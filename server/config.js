@@ -62,6 +62,7 @@ export function readConfig(env = process.env) {
     elevenKey: clean(env.ELEVENLABS_API_KEY),
     elevenVoiceId: clean(env.ELEVENLABS_VOICE_ID) || DEFAULTS.elevenVoiceId,
     elevenModel: clean(env.ELEVENLABS_MODEL) || DEFAULTS.elevenModel,
+    fishKey: clean(env.FISH_API_KEY),
     deepgramKey: clean(env.DEEPGRAM_API_KEY),
     eotThreshold: numberIn(env.JARVIS_EOT_THRESHOLD, 0.5, 1, DEFAULTS.eotThreshold),
     eotTimeoutMs: Math.round(numberIn(env.JARVIS_EOT_TIMEOUT_MS, 500, 60000, DEFAULTS.eotTimeoutMs)),

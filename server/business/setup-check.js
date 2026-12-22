@@ -97,6 +97,14 @@ const WORDS = {
     'no-credit': 'Voice (ElevenLabs): this month’s characters are used up. Your Mac’s voice is used until they renew or you upgrade.',
     unreachable: 'Voice (ElevenLabs): couldn’t be reached. Your Mac’s voice is used meanwhile.',
   },
+  fish: {
+    ok: 'Voice (Fish Audio): working.',
+    missing: 'Voice (Fish Audio): the key is missing. Add it in Settings, under Voice, or choose another voice.',
+    'no-voice': 'Voice (Fish Audio): no voice ID yet. Add one in Settings, under Voice.',
+    invalid: 'Voice (Fish Audio): not working, the key is wrong. Replace it in Settings, under Voice.',
+    'bad-voice': 'Voice (Fish Audio): the key works, but the voice ID wasn’t found. Check it in Settings, under Voice.',
+    unreachable: 'Voice (Fish Audio): couldn’t be reached. Replies show as text meanwhile.',
+  },
   ears: {
     ok: 'Listening (Deepgram): working.',
     missing: 'Listening (Deepgram): not set up. That’s fine: it’s optional, and Chrome’s own listening is used.',
@@ -108,6 +116,7 @@ const LEVEL = {
   claude: (s) => (s === 'ok' ? 'good' : 'problem'),
   google: (s) => (s === 'ok' ? 'good' : 'problem'),
   voice: (s) => (s === 'ok' ? 'good' : s === 'missing' ? 'optional' : 'problem'),
+  fish: (s) => (s === 'ok' ? 'good' : 'problem'),
   ears: (s) => (s === 'ok' ? 'good' : s === 'missing' ? 'optional' : 'problem'),
 };
 
@@ -122,7 +131,7 @@ export function checkRow(id, status) {
  * Run every check at once. `checks` = { claude(key), claudeModel(), voice(key), voiceModel(), ears(key), google() };
  * each returns a status word. Required: Claude and Google. Optional: voice and listening.
  */
-export async function checkSetup(config, checks) {
+export async function checkSetup(config, checks, { voice: chosen } = {}) {
   const [credit, model, voiceKey, voiceSel, ears, google] = await Promise.all([
     settle(checks.claude(config.anthropicKey)),
     config.anthropicKey ? settle(checks.claudeModel()) : 'missing',
@@ -135,7 +144,7 @@ export async function checkSetup(config, checks) {
   const claude = credit === 'ok' && model === 'bad-model' ? 'bad-model' : credit;
   // The voice key works but the chosen voice doesn't exist: say that.
   const voice = voiceKey === 'ok' && voiceSel === 'bad-voice' ? 'bad-voice' : voiceKey;
-  const rows = [checkRow('claude', claude), checkRow('google', google), checkRow('voice', voice), checkRow('ears', ears)];
+  const rows = [checkRow('claude', claude), checkRow('google', google), chosen === 'fish' ? { ...checkRow('fish', await settle(checks.fish())), id: 'voice' } : checkRow('voice', voice), checkRow('ears', ears)];
   const ready = rows.filter((r) => r.id === 'claude' || r.id === 'google').every((r) => r.level === 'good');
   return {
     ready,
@@ -147,6 +156,6 @@ export async function checkSetup(config, checks) {
 /** Stand-ins for test mode: no real request is made. */
 export const FAKE_CHECKS = {
   claude: async () => 'ok', claudeModel: async () => 'ok',
-  voice: async () => 'missing', voiceModel: async () => 'missing',
+  voice: async () => 'missing', voiceModel: async () => 'missing', fish: async () => 'missing',
   ears: async () => 'ok', google: async () => 'ok',
 };

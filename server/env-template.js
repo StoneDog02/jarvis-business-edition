@@ -15,6 +15,9 @@ ELEVENLABS_VOICE_ID=
 # Optional: ElevenLabs voice model. Default: eleven_flash_v2_5 (fast, lowest price).
 ELEVENLABS_MODEL=
 
+# Optional: Fish Audio voice. The voice ID and model are chosen on the Settings page.
+FISH_API_KEY=
+
 # Optional: Deepgram key for more natural listening (Deepgram Flux): Jarvis waits while you
 # think and hears you better when you talk over it. Leave empty to use Chrome's built-in
 # listening. The README explains how to get a key.

@@ -30,6 +30,9 @@ export const UNKNOWN_MODEL_PRICE = CLAUDE_PRICES['claude-opus-5'];
 export const VOICE_PRICES_CHECKED = '2026-12-18';
 export const DEFAULT_VOICE_PER_1K_CHARS = 0.04;
 export const DEFAULT_LISTEN_PER_MINUTE = 0.0065;
+// - Fish Audio (docs.fish.audio pricing, checked 2026-12-21): s3-pro $15 per million UTF-8 bytes
+//   of text; s3-pro-free costs nothing (fair-use limits).
+export const FISH_PER_1M_BYTES = 15;
 
 /** The prices for one Claude call: by model, and for Haiku 5.5 by how long the prompt was. */
 export function claudePrice(model, promptTokens = 0) {
@@ -50,5 +53,7 @@ export function claudeCost(model, usage = {}) {
 
 /** Dollars for speaking `chars` characters with ElevenLabs. */
 export const voiceCost = (chars, per1k = DEFAULT_VOICE_PER_1K_CHARS) => (Math.max(0, chars) / 1000) * per1k;
+/** Dollars for speaking `bytes` of text with Fish Audio's paid model. */
+export const fishCost = (bytes) => (Math.max(0, bytes) / 1e6) * FISH_PER_1M_BYTES;
 /** Dollars for streaming `seconds` of audio to Deepgram. */
 export const listenCost = (seconds, perMinute = DEFAULT_LISTEN_PER_MINUTE) => (Math.max(0, seconds) / 60) * perMinute;
