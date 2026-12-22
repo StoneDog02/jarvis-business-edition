@@ -74,6 +74,9 @@ function voiceBody(v, msg) {
     ${pasteBox('ELEVENLABS_API_KEY', 'ElevenLabs key')}
     ${pasteBox('ELEVENLABS_VOICE_ID', 'Voice ID (optional)', 'Leave empty for the default voice')}
     ${keyError(msg)}`;
+  if (v.selected === 'fish') return `
+    <p>${v.status === 'ok' ? 'Your voice is Fish Audio and it’s working.' : 'Your voice is Fish Audio, and it isn’t working yet.'} Change it in <b>Settings</b>, under Voice.</p>
+    <div class="btns"><button class="btn" data-act="recheck">Check again</button><button class="btn" data-act="voice-ok">Continue</button></div>`;
   if (!v.premium) return `
     <p>Optional. ${assistantName()} is using your Mac’s built-in voice, which is free. For a more natural voice, paste an ElevenLabs key: create an account at <a href="https://elevenlabs.io" target="_blank" rel="noopener">elevenlabs.io</a>, then copy a key from your profile’s <b>API Keys</b> page.</p>
     ${boxes}

@@ -61,7 +61,8 @@ export const MAX_SENDS_PER_QUESTION = 3;
 // Like the slow line, it is never part of the reply: not in the record, not in the transcript.
 export const LET_ME_CHECK = 'Let me check.';
 
-export function createConversation({ ui, mic, ear, mouth, brain, clock, settings, timing = TIMING }) {
+export function createConversation({ ui, mic, ear, mouth: firstMouth, brain, clock, settings, timing = TIMING }) {
+  let mouth = firstMouth;
   let state = 'idle';
   let inConversation = false;
   let offline = false;
@@ -84,12 +85,12 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
   let speakingNow = null;      // { id, text } of whatever Jarvis is saying right now
   const localLines = new Map(); // mouth id -> text, for Jarvis's own short lines ("Anytime.")
   let queuedText = '';         // words held back until the current answer arrives
-  const talkOver = !!mouth.echoCancelled;   // premium voice: the owner can interrupt by talking
+  let talkOver = !!mouth.echoCancelled;     // premium voice: the owner can interrupt by talking
   const sounds = new Set();    // mouth ids queued or playing: Jarvis has something to say
   let earOn = false;           // is speech recognition running?
   const timers = { endpoint: null, problem: null, unduck: null };
   let ducked = false;
-  const bargeIn = createBargeIn({ useLevel: !!mouth.echoCancelled });
+  let bargeIn = createBargeIn({ useLevel: !!mouth.echoCancelled });
   // Alert lines (a reminder, a meeting heads-up) wait here for a quiet moment: never over Jarvis's
   // own reply (it finishes first) and never while the owner is talking (alerts.html 2, 12). They are
   // Jarvis's own short lines: never in the record, and covered by the same echo handling.
@@ -678,7 +679,7 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
   }
 
   // ---------------------------------------------------------------- voice events
-  mouth.setHandlers({
+  const mouthHandlers = {
     start(id) {
       // Anything recognised before Jarvis started this sentence or line is not the owner's
       // new utterance; and what it is saying now must not be taken for the owner (AC-8).
@@ -724,7 +725,7 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
       localLines.delete(id);
       const r = current;
       // AC-53: reply as text instead. At the monthly limit (Step 4b) the Paused notice says why.
-      if (kind !== 'paused') ui.banner('voice-out', { allowance: kind === 'allowance' });
+      if (kind !== 'paused') ui.banner('voice-out', { allowance: kind === 'allowance', kind, provider: mouth.name });
       if (!r || !r.items.has(id) || !r.voice) return;
       // Show the rest of this reply as text; the next reply tries the voice again.
       r.voice = false;
@@ -733,7 +734,8 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
       firstSound(r);
       if (r.streamDone) streamEnded(r, null);
     },
-  });
+  };
+  mouth.setHandlers(mouthHandlers);
 
   ear.setHandlers({
     interim: onInterim,
@@ -804,6 +806,22 @@ export function createConversation({ ui, mic, ear, mouth, brain, clock, settings
       if (lastFailedText) send(lastFailedText);
     },
     keepWaiting() { ui.clearBanner('slow'); },
+    /** Use another voice from now on. A reply being spoken is finished as text. */
+    setMouth(next) {
+      const r = current;
+      hush();
+      mouth = next;
+      talkOver = !!mouth.echoCancelled;
+      bargeIn = createBargeIn({ useLevel: talkOver });
+      mouth.setHandlers(mouthHandlers);
+      if (r && r.voice && !r.finished) {
+        r.voice = false;
+        showUpTo(r, r.sentences.length - 1);
+        firstSound(r);
+        if (r.streamDone) streamEnded(r, null);
+      }
+      syncEar();
+    },
     /** A short line Jarvis says itself (e.g. after the "Forget this?" card's buttons). */
     sayLine(text) { sayLocal(text); },
     /** An alert line: said at the next quiet moment, unless muted (AC-37, AC-42 is decided by the caller). */

@@ -9,7 +9,7 @@ import { createPremiumMouth } from './premium.js';
 import { createMic } from './mic.js';
 import { createFluxEar, createEarWithFallback } from './flux.js';
 import { createPcmTap } from './pcm.js';
-import { fetchSpeech, brain } from '../api.js';
+import { fetchSpeech, streamSpeech, brain } from '../api.js';
 
 /** Should natural listening be tried? Only with a key that hasn't been reported as wrong. */
 export function wantsFlux(status) {
@@ -27,6 +27,12 @@ export function voiceFor(status) {
   if (!v?.premium) return 'browser';
   if (v.provider === 'fish') return 'fish';
   return v.status === 'invalid' || v.status === 'bad-voice' ? 'browser' : 'elevenlabs';
+}
+
+/** The speaking half for a provider from voiceFor(). */
+export function createMouth(provider) {
+  if (provider === 'browser') return createBrowserMouth();
+  return createPremiumMouth({ fetchSpeech, stream: provider === 'fish' ? streamSpeech : null, name: provider });
 }
 
 export function chooseVoice(status, { onEarsFallback } = {}) {
@@ -47,7 +53,7 @@ export function chooseVoice(status, { onEarsFallback } = {}) {
     ear = createEarWithFallback({ primary: flux, backup: ear, onFallback: onEarsFallback });
   }
   return {
-    mouth: provider === 'browser' ? createBrowserMouth() : createPremiumMouth({ fetchSpeech, name: provider }),
+    mouth: createMouth(provider),
     ear,
     mic,
     provider,

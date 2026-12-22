@@ -210,16 +210,21 @@ export function logProblem(where, message) {
   post('/api/log', { where, message: String(message) }).catch(() => {});
 }
 
-/** Premium voice audio for one sentence (MP3), or an error kind. */
-export async function fetchSpeech(text, signal) {
-  const res = await post('/api/tts', { text }, signal);
+async function speech(path, body, signal) {
+  const res = await post(path, body, signal);
   if (!res.ok) {
     let kind = 'service';
     try { kind = (await res.json()).kind || kind; } catch { /* keep 'service' */ }
     const err = new Error(`tts ${res.status}`); err.kind = kind; throw err;
   }
-  return res.blob();
+  return res;
 }
+/** Premium voice audio for one sentence (MP3), or an error kind. */
+export const fetchSpeech = async (text, signal) => (await speech('/api/tts', { text }, signal)).blob();
+/** The same audio as a stream, so it can start playing before it has all arrived. */
+export const streamSpeech = async (text, signal) => (await speech('/api/tts', { text }, signal)).body;
+/** Settings, "Test voice": a short sentence in the Fish voice. */
+export const streamTestSpeech = async (_text, signal) => (await speech('/api/voice/test', {}, signal)).body;
 
 /** Step 4a: alerts, reminders and settings. Each resolves with the server's answer or { error }. */
 async function call(pathName, body = {}) {
@@ -264,4 +269,13 @@ export const settingsApi = {
 /** Step 4b: "Continue this month anyway" (only from his click). */
 export const spendApi = {
   continue: () => call('/api/spend/continue'),
+};
+
+/** Settings, Voice. Keys go in, and only "present or not" ever comes back. */
+export const voiceApi = {
+  get: () => call('/api/voice/get'),
+  fish: (changes) => call('/api/voice/fish', changes),
+  check: () => call('/api/voice/check'),
+  select: (provider) => call('/api/voice/select', { provider }),
+  saveFishKey: (key) => call('/api/business/keys/save', { keys: { FISH_API_KEY: key } }),
 };

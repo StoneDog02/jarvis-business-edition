@@ -16,6 +16,18 @@ Version 1.0.0
 
 ---
 
+## Voice and name
+
+**Settings → Voice** chooses the voice: Built-in Mac (free), ElevenLabs or Fish Audio. The saved
+choice is the only voice used. For Fish Audio, add your key and a voice ID, press **Test voice**, then
+choose it. `s3-pro-free` costs nothing (fair-use limits); `s3-pro` is paid. If Fish Audio fails, replies
+show as text and a **Use Mac voice** button appears.
+
+If you interrupt a Fish Audio sentence while it is still arriving, what is saved as heard is an
+estimate from the time played. It is deliberately on the short side, and never the whole sentence.
+
+**Settings → Assistant** changes the assistant's name (ATLAS unless you change it).
+
 ## Workspaces
 
 The **Workspace** menu at the top keeps separate parts of your life apart: Personal, BODYiQ and Freelance
@@ -73,7 +85,7 @@ It takes about 20 to 30 minutes. Google (calendar and email) can take longer.
 - A **Mac** with **Google Chrome**.
 - A **Claude account with a little credit** ($5 is enough to start). Jarvis uses it to think. Most people spend
   a few dollars a month. Jarvis has its own monthly limit, so it can't spend more than you allow.
-- Optional: **ElevenLabs** for a natural voice, and **Deepgram** for better listening. Without them, Jarvis uses the
+- Optional: **ElevenLabs** or **Fish Audio** for a natural voice, and **Deepgram** for better listening. Without them, Jarvis uses the
   Mac's voice and Chrome's listening, which are free.
 - Optional: **Google**, for calendar, email and saving quotes to Google Drive.
 
@@ -81,7 +93,7 @@ It takes about 20 to 30 minutes. Google (calendar and email) can take longer.
 - Everything stays on your Mac, in the `jarvis-business-edition` folder: your conversations, memory, business
   details, settings and keys. Nothing comes back to the people who made Jarvis.
 - To answer you, what you say goes to Claude (by Anthropic). If you add those keys, your voice also goes to
-  Deepgram and Jarvis's replies go to ElevenLabs. Only the parts of your calendar and email that are needed for
+  Deepgram, and replies go to the voice service you choose (ElevenLabs or Fish Audio). Only the parts of your calendar and email that are needed for
   an answer go to Claude.
 - **Business → Privacy → Delete everything** removes what Jarvis keeps about you and your business (memory,
   conversations, reminders, enquiries, quotes, reports and logs). Your keys and settings stay, so Jarvis still works.

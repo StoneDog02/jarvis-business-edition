@@ -16,9 +16,10 @@ import { createSettings } from './chat-mode.js';
 import { createUI } from './ui.js';
 import { createGoogleTab, googleStatus } from './google-tab.js';
 import { createConversation } from './conversation.js';
-import { chooseVoice, voiceFor, wantsFlux } from './voice/index.js';
+import { chooseVoice, createMouth, voiceFor, wantsFlux } from './voice/index.js';
+import { createVoiceSettings } from './voice-settings.js';
 import { browserEarSupported } from './voice/browser.js';
-import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi, dashboardApi } from './api.js';
+import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi, dashboardApi, voiceApi } from './api.js';
 import { chipLook, voicesNeedReload } from './spend-notes.js';
 import { createMemoryPage } from './memory-page.js';
 import { createActivityPage } from './activity-page.js';
@@ -96,6 +97,7 @@ const ui = createUI({
     else if (action === 'check-connection') checkConnection();
     else if (action === 'open-conversation') memoryPage.open({ conversationId: arg });
     else if (action === 'google-check') checkGoogleAgain();
+    else if (action === 'mac-voice') void useMacVoice();
     else if (action === 'google-open') businessPage.open('google');
     // Step 4b, the Paused notice (AC-46). Continuing past the limit always needs this second click.
     else if (action === 'spend-raise') settingsPage.open({ limit: true });
@@ -210,6 +212,10 @@ const alertCards = createAlertCards({
 });
 setAlertTop(() => alertCards.topKey());
 const settingsPage = createSettingsPage({
+  voice: createVoiceSettings({
+    api: voiceApi, onSelected: () => applyVoice(),
+    busy: () => !!controller && (controller.inConversation || controller.busy),
+  }),
   root: $('settings'), api: settingsApi, onChange: () => { void alertCards.refresh(); remindersPage.refresh(); },
   onSpend: (v) => showSpend(v), onClose: () => showSpend(lastSpend),
 });
@@ -419,6 +425,37 @@ async function openSetup(recheck) {
   }
 }
 
+/** Switch to the saved voice without reloading, so what is on screen stays. */
+async function applyVoice() {
+  if (!voice || !controller) return;
+  let status;
+  try { status = await getStatus(); } catch { return; }   // the connection monitor reports this
+  const next = voiceFor(status);
+  ui.clearBanner('voice-out');
+  if (next !== provider) {
+    voice.mouth = createMouth(next);
+    voice.mouth.prime();
+    provider = voice.provider = next;
+    controller.setMouth(voice.mouth);
+    ui.setInterruptBy(voice.mouth.echoCancelled ? 'voice' : 'key');
+  }
+  paidKeys = !!status.voice?.paidKeys;
+  warnIfFishBroken(status);
+}
+
+/** The owner's click on a voice error: the Mac voice is saved as the choice until they change it. */
+async function useMacVoice() {
+  const out = await voiceApi.select('mac');
+  if (out.error) { ui.toast(`${assistantName()} didn’t answer. Try again in a moment.`); return; }
+  await applyVoice();
+  ui.toast('Now using the Mac voice. You can switch back in Settings, under Voice.');
+}
+
+/** Fish stays selected when it isn't working: say so, and offer the Mac voice. */
+function warnIfFishBroken(status) {
+  if (provider === 'fish' && status.voice.status !== 'ok') ui.banner('voice-out', { provider: 'fish', kind: status.voice.status });
+}
+
 function startConversationEngine(status) {
   fluxWanted = wantsFlux(status);
   // If natural listening fails, Chrome's takes over and a short notice says so.
@@ -435,6 +472,7 @@ function startConversationEngine(status) {
     settings,
   });
   ui.setInterruptBy(voice.mouth.echoCancelled ? 'voice' : 'key');
+  warnIfFishBroken(status);
   setInterval(() => controller.tick(performance.now()), 30);
   if (!browserEarSupported && !fluxWanted) ui.banner('no-voice-in');
 }

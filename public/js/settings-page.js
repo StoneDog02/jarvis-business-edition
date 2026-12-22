@@ -31,7 +31,7 @@ const permission = () => (typeof Notification === 'undefined' ? 'unsupported' : 
  * @param api       settingsApi (api.js)
  * @param onChange  () => void after a setting or the test clock changed (the alerts ask again)
  */
-export function createSettingsPage({ root, api, onChange = () => {}, onClose = () => {}, onSpend = () => {} }) {
+export function createSettingsPage({ root, api, onChange = () => {}, onClose = () => {}, onSpend = () => {}, voice = null }) {
   let opener = null;
   let editLimit = false;   // the limit box is open ("Change limit", or "Raise the limit")
   let showHow = false;     // the Anthropic Console steps are showing
@@ -107,6 +107,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     content.appendChild(list);
 
     content.appendChild(identity(s));
+    if (voice) content.appendChild(voice.element());
 
     if (data.testMode) content.appendChild(testClock(data));
   }
@@ -175,6 +176,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     adv.appendChild(el('summary', '', 'Advanced: voice prices and safety nets'));
     const extra = el('div', 'mlist');
     extra.append(
+      el('div', 'mrow small dim', 'Fish Audio is counted at its list price: $15 per million bytes of text on s3-pro, nothing on s3-pro-free.'),
       priceRow('Voice price (ElevenLabs)', 'per 1,000 characters spoken', 'voicePer1kChars', v.voicePer1kChars,
         `Default estimate: ${money(d.voicePer1kChars)}, ElevenLabs’ list price for its Flash voices${checked}. Change it to match your plan.`),
       priceRow('Listening price (Deepgram)', 'per minute of listening', 'listenPerMinute', v.listenPerMinute,
@@ -284,6 +286,7 @@ export function createSettingsPage({ root, api, onChange = () => {}, onClose = (
     await refresh();
   }
   function close() {
+    voice?.close();
     root.hidden = true;
     opener?.focus?.();
     opener = null;

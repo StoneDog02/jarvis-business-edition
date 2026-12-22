@@ -38,6 +38,21 @@ function el(tag, cls, text) {
 }
 
 // ---- Notice texts (errors.html). Each: { text, steps?, buttons: [[label, action]], amber? }
+/** Why the Fish voice didn't speak, in plain words. */
+export function fishProblem(kind) {
+  return {
+    key: 'Fish Audio didn’t accept the key, or there is none.',
+    missing: 'The Fish Audio key is missing.',
+    invalid: 'Fish Audio didn’t accept the key.',
+    allowance: 'Fish Audio says there is no credit, or a spending limit on the key has been reached.',
+    'bad-voice': 'Fish Audio couldn’t find the voice ID.',
+    'no-voice': 'There is no Fish Audio voice ID yet.',
+    busy: 'Fish Audio is taking too many requests at once.',
+    offline: 'Fish Audio couldn’t be reached.',
+    unreachable: 'Fish Audio couldn’t be reached.',
+  }[kind] || 'The Fish Audio voice stopped working.';
+}
+
 function noticeContent(kind, data = {}) {
   switch (kind) {
     case 'mic-blocked': return {
@@ -78,7 +93,11 @@ function noticeContent(kind, data = {}) {
       title: 'Continue this month anyway?',
       text: `I’ll carry on for the rest of ${data.month || 'this month'}, even past your limit. On ${data.resetsOn || 'the 1st'} the count starts again at $0 and the limit applies again. Your limit in the Anthropic Console, if you set one, still applies.`,
       buttons: [['Continue anyway', 'spend-continue-yes'], ['Cancel', 'spend-confirm-cancel']], amber: true };
-    case 'voice-out': return {
+    case 'voice-out': if (data.provider === 'fish') return {
+      amber: true,
+      text: `${fishProblem(data.kind)} I’m replying in text. No other voice service is used unless you choose one.`,
+      buttons: [['Use Mac voice', 'mac-voice'], ['Try Fish again', 'dismiss']] };
+    return {
       text: data.allowance
         ? 'My premium voice has used up this month’s allowance, so I’m replying in text. It comes back when the allowance resets; upgrading the voice plan is up to you.'
         : 'My voice isn’t working right now, so I’m replying in text. The voice service didn’t respond.',

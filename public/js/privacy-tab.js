@@ -44,7 +44,7 @@ export function createPrivacyTab() {
         <ul class="privlist">
           <li><b>Claude (Anthropic)</b> writes ${assistantName()}’s answers. With each message it gets what you say or type, what ${assistantName()} remembers and your About page. To find and answer enquiries it gets each email’s sender, subject and preview, and the text of an enquiry you ask it to reply to. Documents you add to the About page go to it once, to write the draft.</li>
           <li><b>Google</b>: ${assistantName()} reads your calendar and email through your own Google sign-in. It only sends an email, changes your calendar or saves to Drive after you approve a card.</li>
-          <li><b>ElevenLabs</b> (only if you added its key) gets the words ${assistantName()} speaks, to make the voice. <b>Deepgram</b> (only if you added its key) hears you while you talk to ${assistantName()}.</li>
+          <li><b>ElevenLabs</b> or <b>Fish Audio</b> (only the one you choose as your voice) gets the words ${assistantName()} speaks, to make the voice. <b>Deepgram</b> (only if you added its key) hears you while you talk to ${assistantName()}.</li>
           <li><b>Your website</b>: ${assistantName()} reads its public pages, like any visitor, and looks up its renewal date in the public domain register. It never changes the website or fills in its forms.</li>
         </ul>
         <p>Nothing is sent to the person who made ${assistantName()}.</p>
