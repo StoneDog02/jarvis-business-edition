@@ -122,7 +122,7 @@ export function deepFreeze(o) {
  * @param accountFor(scope)        { stamp, email, dir } of the Google account a workspace uses now
  */
 export function createApprovals({ writer, reader, activity, logs = null, now = Date.now, timeoutMs = APPROVAL_MS, recheckMs = RECHECK_MS,
-  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {}, accountFor = null } = {}) {
+  timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }, onNote = () => {}, onDone = () => {}, onRan = () => {}, accountFor = null } = {}) {
   const actions = new Map();
   const timeouts = new Map();
   const timedOut = new Map();     // sessionId -> action id that just timed out (for a late "yes")
@@ -257,6 +257,7 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     save(a); log(a, 'approved');
     const started = now();
     await execute(a);
+    onRan(a);                       // done, failed or unknown: something may have changed
     logs?.event?.({ type: 'approval', kind: a.kind, state: a.state, ms: now() - started });
     save(a);
     const words = a.state === 'done' ? doneWords(a) : failureWords(a, a.state === 'unknown' ? 'unknown' : a.failure);
@@ -432,7 +433,13 @@ export function createApprovals({ writer, reader, activity, logs = null, now = D
     return v;
   }
 
-  return { dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText, noted };
+  /** Cards still wanting an answer, for "Needs attention": their names only. */
+  function open() {
+    return [...actions.values()].filter((a) => { if (lapsed(a)) expire(a); return stillOpen(a); })
+      .map((a) => ({ id: a.id, kind: a.kind, title: KINDS[a.kind].title, scope: a.scope, state: a.state }));
+  }
+
+  return { open, dropStale, anyRunning, propose, waitingFor, openFor, decide, readyAgain, asked, stale, takeTimedOut, forgetTimedOut, expire, view, get: (id) => actions.get(id), aboutText, noted };
 }
 
 // ---------------------------------------------------------------- the Activity record (AC-35)

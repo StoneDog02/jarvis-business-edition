@@ -1,12 +1,12 @@
-// Key Metrics: the owner's own numbers for the card under the orb (ported from Jarvis Studio).
+// Key numbers: the owner's own numbers for the card on Home.
 // Typed in the small editor (stats-editor.js) and kept in Chrome's storage on this Mac. Shown only on
 // the card: never sent to Jarvis's server, Claude, ElevenLabs or Deepgram, and never logged.
 //
-// Pure: tested in tests/hud-stats.test.js. Stored shape:
+// Pure. Stored shape:
 //   { title, items: [{ label, value }] (4 rows, empty rows kept), bar: { label, value } }
 
 export const STATS_LIMITS = { title: 24, label: 24, value: 16, items: 4 };
-export const DEFAULT_TITLE = 'Key metrics';      // shown (upper case) when no title is typed
+export const DEFAULT_TITLE = 'Key numbers';      // shown (upper case) when no title is typed
 
 const str = (x) => (typeof x === 'string' ? x : '');
 const blankRow = () => ({ label: '', value: '' });
@@ -52,9 +52,9 @@ export function readStats(saved) {
 }
 
 /**
- * What the HUD card shows: rows with both a label and a value, in typed order (gaps closed up,
- * at most 4); the progress bar if it has a value; the title, or "Key metrics" when none is typed.
- * `items` empty = the card keeps its standard readouts (big status word, LOAD / SYNC / RUNTIME).
+ * What the card shows: rows with both a label and a value, in typed order (gaps closed up,
+ * at most 4); the progress bar if it has a value; the title, or "Key numbers" when none is typed.
+ * `items` empty = the card says there are no numbers yet.
  */
 export function shownStats(hudStats) {
   const s = readStats(hudStats);
@@ -84,35 +84,7 @@ export function barPercent(value) {
 }
 
 /**
- * The first number in a value, for the count-up: "$30,000" -> { pre: '$', target: 30000, dec: 0,
- * commas: true, post: '' }; "12.4K followers" -> { pre: '', target: 12.4, dec: 1, post: 'K followers' }.
- * null when there's no number (the value simply appears).
- */
-export function countUpParts(value) {
-  const m = /^(.*?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(.*)$/s.exec(str(value));
-  if (!m) return null;
-  return {
-    pre: m[1], target: Number.parseFloat((m[2] + (m[3] || '')).replace(/,/g, '')),
-    dec: m[3] ? m[3].length - 1 : 0, commas: m[2].includes(','), post: m[4],
-  };
-}
-
-/** The value with its first number at x, decimals and commas as typed: (parts of "$30,000", 1500) -> "$1,500". */
-export function formatCount(parts, x) {
-  let s = Math.max(0, x).toFixed(parts.dec);
-  if (parts.commas) {
-    const [whole, frac] = s.split('.');
-    s = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (frac != null ? `.${frac}` : '');
-  }
-  return parts.pre + s + parts.post;
-}
-
-/** The count-up's easing over its 1.2 s: fast at first, settling on the typed value. */
-export const easeOut = (u) => 1 - (1 - Math.min(1, Math.max(0, u))) ** 3;
-export const COUNT_UP_MS = 1200;
-
-/**
- * Rows that are half filled (kept as typed, but not shown on the HUD), for the editor:
+ * Rows that are half filled (kept as typed, but not shown on the card), for the editor:
  * [{ row: 0..3, missing: 'label' | 'value' }].
  */
 export function halfRows(hudStats) {

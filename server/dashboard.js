@@ -1,0 +1,159 @@
+// What Home and the Agenda page read: /api/agenda and /api/attention.
+//
+// Loading a dashboard never calls Claude, never reads Gmail and writes nothing of its own:
+// the agenda is a calendar read (kept in memory for a few minutes), and "needs attention" is put
+// together from what is already on this computer.
+//
+// Event details go to the window that asked and nowhere else: not to disk, the logs, a
+// conversation or Claude.
+
+import { fetchEvents } from './tools/google.js';
+import { mergeEvents } from './agenda.js';
+import { ownProfileId, DEFAULT_PROFILE, DEFAULT_OWNER } from './google-profiles.js';
+import { reminderView } from './reminders.js';
+
+export const CACHE_MS = 5 * 60 * 1000;
+export const RETRY_MS = 30 * 1000;      // a calendar that failed is tried again sooner
+export const AGENDA_DAYS = 7;
+
+const GOOGLE_KINDS = ['google-login', 'google-permission', 'google-missing', 'google-timeout', 'google-error'];
+/** Which things matter most where. Approvals run out, so they lead wherever work is waiting. */
+export const ORDER = {
+  personal: ['reminder', 'signin', 'approval', 'enquiry', 'website'],
+  bodyiq: ['approval', 'enquiry', 'website', 'signin', 'reminder'],
+  freelance: ['reminder', 'approval', 'signin', 'enquiry', 'website'],
+  everything: ['approval', 'signin', 'reminder', 'enquiry', 'website'],
+};
+
+/**
+ * May a window in `here` see something belonging to `item`? A workspace includes its projects; a
+ * project also sees what its workspace has, and never another project's. No scope means Personal.
+ */
+export function visible(item, here, view) {
+  if (view === 'everything') return true;
+  const s = item || DEFAULT_OWNER;
+  return s === here || s.startsWith(`${here}/`) || (here.includes('/') && s === here.split('/')[0]);
+}
+
+export function createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs = null }) {
+  const cache = new Map();   // account + login -> { at, result: Promise, failed }
+
+  const allScopes = () => workspaces.list().flatMap((w) => [w.id, ...w.projects.map((p) => `${w.id}/${p.id}`)]);
+  const identity = (a) => (a.connected && a.email) || a.id;
+  const ownerOf = (id) => (id === DEFAULT_PROFILE ? DEFAULT_OWNER : id.split('--')[0]);
+
+  /**
+   * The calendars a window shows: one per Google account, however many workspaces and projects
+   * use it. A project's own account counts in its workspace's view.
+   */
+  async function sources(here, view) {
+    const everything = allScopes();
+    const scopes = view === 'everything' ? [here, ...everything]
+      : here.includes('/') ? [here] : [here, ...everything.filter((s) => s.startsWith(`${here}/`))];
+    await Promise.all([...new Set(everything.map((s) => accounts.resolve(s).id))].map((id) => accounts.identify(id)));
+    const seen = new Map();
+    for (const scope of scopes) {
+      const a = accounts.resolve(scope);
+      if (!seen.has(identity(a))) seen.set(identity(a), { account: a, scope });
+    }
+    return [...seen.values()].map(({ account, scope }) => {
+      const users = new Set(everything.filter((s) => identity(accounts.resolve(s)) === identity(account)).map((s) => s.split('/')[0]));
+      const shared = view === 'everything' ? users.size > 1 : account.id !== ownProfileId(scope);
+      return { account, scope, owner: ownerOf(account.id), name: `${account.label} calendar${shared ? ' (shared)' : ''}` };
+    });
+  }
+
+  function range() {
+    const from = new Date(clock.now());
+    from.setHours(0, 0, 0, 0);
+    const to = new Date(from);
+    to.setDate(to.getDate() + AGENDA_DAYS);
+    return { from, to };
+  }
+
+  // The login's fingerprint is the end of the stamp: a sign-in done in Terminal makes a new key.
+  const keyOf = (account, from) => `${account.id}|${account.stamp.split(':').at(-1)}|${+from}`;
+
+  function read(source, from, to) {
+    const key = keyOf(source.account, from);
+    const kept = cache.get(key);
+    if (kept && clock.now() - kept.at < (kept.failed ? RETRY_MS : CACHE_MS)) return kept.result;
+    const entry = { at: clock.now(), failed: null };
+    entry.result = fetchEvents(readerFor(source.scope), from, to).then((events) => ({ events }), (err) => {
+      const problem = GOOGLE_KINDS.includes(err?.kind) ? err.kind : 'google-error';
+      entry.failed = problem;
+      logs?.event?.({ type: 'dashboard-calendar', failed: problem });
+      return { events: [], problem };
+    });
+    cache.set(key, entry);
+    return entry.result;
+  }
+
+  async function agenda(here, view) {
+    const { from, to } = range();
+    const list = await sources(here, view);
+    const results = await Promise.all(list.map(async (s) => (s.account.connected
+      ? { s, ...await read(s, from, to) } : { s, events: [], problem: 'signed-out' })));
+    const events = mergeEvents(results.map(({ s, events: found }) => ({ source: { id: s.account.id, scope: s.owner, label: s.name }, events: found })), accounts.resolve(here).id)
+      .filter((e) => !e.declined)
+      .map((e) => ({
+        id: `${e.from.account}|${e.from.id}`, title: e.title, place: e.location, start: +e.start, end: +e.end, allDay: e.allDay,
+        calendar: e.label, workspace: e.from.scope,
+      }));
+    return {
+      at: clock.now(), view, events,
+      calendars: results.map(({ s, problem }) => ({ name: s.name, workspace: s.owner, problem: problem || null })),
+    };
+  }
+
+  async function attention(here, view) {
+    const t = clock.now();
+    const items = [];
+    const add = (type, scope, rest) => items.push({ type, scope, context: workspaces.label(scope), here: scope === here, ...rest });
+    const scopes = allScopes().filter((s) => visible(s, here, view));
+
+    for (const c of approvals.open()) {
+      const scope = c.scope || DEFAULT_OWNER;
+      // Only the card's name: who it is to and what it says stay on the card itself.
+      if (visible(scope, here, view)) add('approval', scope, { id: `approval|${c.id}`, title: c.title, detail: c.state === 'failed' ? 'Didn’t go through' : 'Waiting for your approval' });
+    }
+
+    const { from } = range();
+    for (const s of await sources(here, view)) {
+      const known = s.account.connected ? cache.get(keyOf(s.account, from))?.failed : 'signed-out';
+      if (!['signed-out', 'google-login', 'google-permission'].includes(known)) continue;
+      add('signin', s.scope, {
+        id: `signin|${s.account.id}`, here: s.account.id === accounts.resolve(here).id, title: s.name,
+        detail: known === 'signed-out' ? 'Not signed in' : known === 'google-login' ? 'Google sign-in has expired' : 'Google needs permission',
+      });
+    }
+
+    for (const r of reminders.all()) {
+      const due = r.state === 'snoozed' ? r.snoozeUntil : r.dueAt;
+      if (!(r.state === 'showing' || r.state === 'missed' || ((r.state === 'pending' || r.state === 'snoozed') && due <= t))) continue;
+      const scope = r.scope || DEFAULT_OWNER;
+      if (visible(scope, here, view)) add('reminder', scope, { id: `reminder|${r.id}`, title: reminderView(r, t).text, detail: r.state === 'missed' ? 'Missed' : 'Due now', at: due });
+    }
+
+    const enquiries = [];
+    for (const id of scopes) {
+      const ctx = contextFor(id);
+      if (ctx.scope.kind === 'personal') continue;
+      const { checkedAt, items: leads } = ctx.leads.view();       // what was saved: never a new check
+      // This window's own business is listed even before its first check, so it can be asked for.
+      if (checkedAt || id === here) enquiries.push({ context: workspaces.label(id), here: id === here, checkedAt: checkedAt || null });
+      for (const l of leads.filter((x) => !x.answered && (x.waiting || x.urgent))) {
+        add('enquiry', id, { id: `enquiry|${id}|${l.id}`, title: `${l.name}: ${l.what || l.subject}`, detail: l.urgent ? 'Urgent' : 'Unanswered for over a day', at: l.receivedAt });
+      }
+      const report = ctx.website?.last();
+      if (report && (report.bad || report.warn)) add('website', id, { id: `website|${id}`, title: report.summary, detail: 'Website', at: report.checkedAt, minor: !report.bad });
+    }
+
+    const order = ORDER[view === 'everything' ? 'everything' : here.split('/')[0]] || ORDER.everything;
+    // A website with only things "to look at" goes after everything that needs doing.
+    items.sort((a, b) => (!!a.minor - !!b.minor) || (order.indexOf(a.type) - order.indexOf(b.type)) || ((a.at || 0) - (b.at || 0)));
+    return { at: t, view, items, enquiries };
+  }
+
+  return { agenda, attention, sources, agendaChanged: () => cache.clear() };
+}

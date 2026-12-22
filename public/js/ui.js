@@ -1,16 +1,15 @@
-// What the owner sees in the main window: the state and its plain-English line, Talk button, transcript,
-// Input Buffer (latest line), chat panel modes, notices and toasts. Wording comes from docs/design-notes.md
+// What the owner sees of Jarvis: the state and its plain-English line, Talk button, transcript,
+// the panel (open or rail), approval cards, notices and toasts. Wording comes from docs/design-notes.md
 // and docs/wireframes/errors.html.
 
 import { MODES, nextMode } from './chat-mode.js';
-import { lookFor } from './hud.js';
+import { lookFor } from './orb.js';
 import { memoryNoteText, sourceText, forgetAlsoText, dayLabel, BLOCKED_MEMORY_TEXT } from './memory-notes.js';
 import { actionNoteText, footerText } from './action-notes.js';
 
 const $ = (id) => document.getElementById(id);
 
-// [label, plain-English line] for each state (design-notes.md, "Presence labels"). The short HUD
-// words for the same states (STANDBY, LISTENING…) are in hud.js.
+// [label, plain-English line] for each state (design-notes.md, "Presence labels").
 export const NAMES = {
   idle:      ['Idle', 'Ready when you are'],
   listening: ['Listening', 'Go ahead, I’m listening'],
@@ -111,10 +110,10 @@ function noticeContent(kind, data = {}) {
 }
 
 /**
- * @param engine, panels  the HUD's picture and its text panels (hud.js)
- * @param stage           places everything (stage.js)
+ * @param engine  the orb (orb.js)
+ * @param stage   sizes its canvas (stage.js)
  */
-export function createUI({ engine, panels, stage, settings, onAction }) {
+export function createUI({ engine, stage, settings, onAction }) {
   const body = document.body;
   const tx = $('tx');
   const notices = new Map();
@@ -123,7 +122,8 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
   let inConversation = false;
   let offline = false;
   let micProblem = '';       // 'blocked' | 'none' | 'unsupported'
-  let tempCaption = null;    // Hidden + muted: Caption just for this reply
+  let tempCaption = null;    // collapsed and muted: the reply's words are shown beside the rail
+  let claude = null;         // the Claude key check, for the top bar
   let liveEl = null;
   let interruptBy = 'key';   // 'key' (free voice: Space or Talk) or 'voice' (premium: talk over it), AC-6
   let paused = false;        // the monthly spending limit is reached (Step 4b): presence says "Paused"
@@ -143,7 +143,6 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     $('sSub').textContent = sub;
     body.setAttribute('data-state', shown);
     engine.setState(lookFor(shown));
-    panels.setState(shown);
 
     const talk = $('talk');
     const on = inConversation;
@@ -156,25 +155,29 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
       : micProblem === 'blocked' ? 'Microphone blocked · typing still works'
       : micProblem === 'none' ? 'No microphone · typing still works'
       : micProblem === 'unsupported' ? 'Talking needs Chrome · typing still works'
-      : interrupting ? (on ? 'Space interrupt · Esc end · C chat' : 'Space interrupt · C chat · / type')
-      : (on ? 'Esc end · C chat · / type' : 'Space talk · C chat · / type');
+      : interrupting ? (on ? 'Space interrupt · Esc end · C panel' : 'Space interrupt · C panel · / type')
+      : (on ? 'Esc end · C panel · / type' : 'Space talk · C panel · / type');
     const inp = $('input');
     inp.disabled = offline;
     inp.placeholder = offline ? 'Waiting for the internet…' : 'Type a message…';
   }
 
-  // ---------------------------------------------------------------- chat panel modes (AC-54)
+  // ---------------------------------------------------------------- the panel: open or rail (AC-54)
   function setMode(m, { focusInput = false, remember = true } = {}) {
     if (!MODES.includes(m)) return;
     mode = m;
-    if (remember) { settings.chatMode = m; tempCaption = null; }
+    if (remember) settings.chatMode = m;
     body.setAttribute('data-chat', m);
-    document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
-    if (m === 'open') $('openDot').hidden = true;
-    stage.layout({ chat: m === 'open' });
-    fitLine();
+    const toggle = $('panelBtn');
+    toggle.textContent = m === 'open' ? 'Collapse' : 'Expand';
+    toggle.setAttribute('aria-expanded', String(m === 'open'));
+    if (m === 'open') { $('openDot').hidden = true; endCaption(); scrollDown(); }
+    stage.layout();
     if (focusInput && m === 'open') setTimeout(() => { if (!$('input').disabled) $('input').focus(); }, 80);
   }
+  /** Something needs their answer: the panel opens so it can't be missed. Their choice is kept. */
+  function needsAnswer() { if (mode !== 'open') setMode('open', { remember: false }); }
+  function endCaption() { tempCaption = null; body.classList.remove('captioning'); }
 
   // ---------------------------------------------------------------- memory notes (AC-16, AC-18, AC-20)
   const memNotes = new Map();   // changeId -> the transcript note and its pill copy
@@ -251,6 +254,7 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
    */
   let forgetPick = null;   // () => what the open card has ticked right now
   function forgetCard(ev, { onForget, onKeep }) {
+    needsAnswer();
     const card = $('card');
     card.textContent = '';
     card.className = 'approval ticks forget';
@@ -353,7 +357,8 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
 
   /** Show a card, or a change to it (Sending…, Done, Cancelled…). */
   function showAction(view) {
-    const note = actionNoteText(view, actionSeen.get(view.id) ?? null);
+    const before = actionSeen.get(view.id) ?? null;
+    const note = actionNoteText(view, before);
     actionSeen.set(view.id, view.state);
     if (note) actionNote(note);
     if (view.state === 'replaced') {
@@ -365,6 +370,8 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     if (shownAction && shownAction.id !== view.id && view.state !== 'waiting' && view.state !== 'running') return;
     if (view.state === 'waiting' && !view.replaces) replacedView = null;
     shownAction = view;
+    // A new question, or a card that now needs a decision again: the panel opens.
+    if (view.state !== before && ['waiting', 'failed', 'unknown'].includes(view.state)) needsAnswer();
     drawAction();
     if (view.state === 'waiting') announce(`${view.title} ${view.status}. Check the card, then Approve or Cancel.`);
     else if (view.state !== 'running') announce(`${view.status}. ${view.note || ''}`);
@@ -503,12 +510,9 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     c.className = 'line' + (live ? ' live' : '');
     fitLine();
   }
-  /** A long line in the Input Buffer gets a little smaller; past that it scrolls, newest words in view. */
+  /** A long caption scrolls, with the newest words in view. */
   function fitLine() {
     const c = $('capText');
-    if (mode !== 'caption') return;
-    c.style.setProperty('--line', '15px');
-    if (c.scrollHeight > c.clientHeight + 1) c.style.setProperty('--line', '13.5px');
     const more = c.scrollHeight > c.clientHeight + 1;
     c.classList.toggle('more', more);
     if (more) c.scrollTop = c.scrollHeight;
@@ -537,7 +541,7 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
       render();
       if (tempCaption && (name === 'idle' || name === 'listening')) {
         const t = tempCaption;
-        setTimeout(() => { if (tempCaption === t && mode === 'caption') { tempCaption = null; setMode('hidden', { remember: false }); } }, 6000);
+        setTimeout(() => { if (tempCaption === t) endCaption(); }, 6000);
       }
     },
     liveUser(text) {
@@ -588,6 +592,7 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
       setCaption('note', text, false);
     },
     latency(ms) { $('tLat').textContent = (ms / 1000).toFixed(2) + ' s'; },
+    setClaude(v) { claude = v; showLink(); },
     // ---- memory (Step 2)
     memoryNote: memNote,
     reminderNote,
@@ -610,8 +615,8 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     },
     emailList,
     replyStarting({ muted }) {
-      // A reply is never invisible: Hidden + muted shows Caption for that reply (design-notes).
-      if (muted && mode === 'hidden') { setMode('caption', { remember: false }); tempCaption = {}; }
+      // A reply is never invisible: collapsed and muted shows its words beside the rail.
+      if (muted && mode === 'rail') { tempCaption = {}; body.classList.add('captioning'); }
     },
     banner(kind, data) {
       if (kind === 'mic-blocked') micProblem = 'blocked';
@@ -640,22 +645,20 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     setPaused(v) { if (paused !== !!v) { paused = !!v; render(); } },
     setOffline(v) {
       offline = v;
-      $('tLink').textContent = v ? 'Offline' : 'Online';
-      body.setAttribute('data-link', v ? 'offline' : 'online');
+      showLink();
       if (v) showNotice('offline'); else hideNotice('offline');
       render();
     },
     toast(text) {
       const t = el('div', 'toast', text);
       t.setAttribute('role', 'status');
-      $('notices').appendChild(t);       // with the notices, so the two never cover each other
-      stage.layout();
-      setTimeout(() => { t.remove(); stage.layout(); }, 3000);
+      $('toasts').appendChild(t);
+      setTimeout(() => t.remove(), 3000);
     },
     welcome(examples) {
       if (tx.querySelector('.you, .jv')) return;
       const w = el('div', 'welcome');
-      w.appendChild(el('p', '', 'Hi, I’m Jarvis. Click Talk or press Space, then just say what you need. You can also type.'));
+      w.appendChild(el('p', '', 'Hi, I’m Jarvis. What would you like to work on?'));
       const row = el('div', 'btns');
       for (const ex of examples) {
         const b = el('button', 'btn xs', ex);
@@ -670,6 +673,14 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
     setMode,
     refresh: render,
   };
+
+  /** "Claude connected", or what is wrong with it, in the top bar. */
+  function showLink() {
+    const words = { ok: 'Claude connected', missing: 'Claude key missing', invalid: 'Claude key not working' };
+    const text = offline ? 'Offline' : claude ? words[claude] || 'Claude unreachable' : 'Checking Claude…';
+    $('tLink').textContent = text;
+    body.setAttribute('data-link', offline || (claude && claude !== 'ok') ? 'offline' : 'online');
+  }
 
   function showVoiceChip() {
     const b = $('voiceBtn');
@@ -712,11 +723,12 @@ export function createUI({ engine, panels, stage, settings, onAction }) {
   }
 
   // ---------------------------------------------------------------- controls
-  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  // A button clicked with the mouse lets go of focus, so a later Space isn't sent to it.
-  // Buttons reached with Tab keep focus as usual (detail is 0 for keyboard presses).
-  document.querySelectorAll('.controls button, #toCaption').forEach((b) => b.addEventListener('click', (e) => { if (e.detail > 0) b.blur(); }));
-  $('toCaption').addEventListener('click', () => setMode('caption'));
+  // A button clicked with the mouse lets go of focus, so a later Space talks instead of pressing
+  // it again. Buttons reached with Tab keep focus as usual (detail is 0 for keyboard presses).
+  // Done before the button's own handler, so a page it opens never hands focus back to it.
+  $('hudRoot').addEventListener('click', (e) => { if (e.detail > 0) e.target.closest('button')?.blur(); }, true);
+  $('panelBtn').addEventListener('click', () => setMode(nextMode(mode)));
+  $('railAlert').addEventListener('click', () => setMode('open', { remember: false }));
   $('capOpen').addEventListener('click', () => setMode('open', { focusInput: true }));
   window.addEventListener('resize', fitLine);
 

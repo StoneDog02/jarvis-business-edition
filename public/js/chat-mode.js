@@ -1,14 +1,14 @@
-// Chat panel modes (AC-54): Open (full transcript), Caption (latest line), Hidden (presence only).
-// Saved settings: chat mode and voice mute (AC-10) are remembered on this Mac in Chrome's storage.
+// The Jarvis panel is either open (orb, cards and transcript) or a narrow rail (orb, status and
+// Talk). That choice and voice mute (AC-10) are remembered on this Mac in Chrome's storage.
 
-export const MODES = ['open', 'caption', 'hidden'];
+export const MODES = ['open', 'rail'];
 export const KEYS = { chatMode: 'jarvis.chatMode', muted: 'jarvis.muted', setupDone: 'jarvis.setupDone' };
 
-/** C cycles Open -> Caption -> Hidden -> Open. */
-export function nextMode(mode) {
-  const i = MODES.indexOf(mode);
-  return MODES[(i < 0 ? 0 : i + 1) % MODES.length];
-}
+/** C switches between the two. */
+export const nextMode = (mode) => (mode === 'open' ? 'rail' : 'open');
+
+/** What was saved, including the old "caption" and "hidden" choices, which are now the rail. */
+export const readMode = (saved) => (saved === 'rail' || saved === 'caption' || saved === 'hidden' ? 'rail' : 'open');
 
 /** Small wrapper so a blocked or missing storage never breaks Jarvis. */
 export function createSettings(storage) {
@@ -20,7 +20,7 @@ export function createSettings(storage) {
   }
   return {
     get, set,
-    get chatMode() { const m = get(KEYS.chatMode, 'open'); return MODES.includes(m) ? m : 'open'; }, // first run: Open
+    get chatMode() { return readMode(get(KEYS.chatMode, 'open')); },   // first run: open
     set chatMode(m) { if (MODES.includes(m)) set(KEYS.chatMode, m); },
     get muted() { return get(KEYS.muted, '0') === '1'; },
     set muted(v) { set(KEYS.muted, v ? '1' : '0'); },

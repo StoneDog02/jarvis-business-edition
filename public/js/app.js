@@ -1,9 +1,13 @@
-// Jarvis main window: wires the HUD, the screen, the voice layer and the conversation.
+// Jarvis main window: wires the orb, the screen, the voice layer and the conversation.
 
-import { HudEngine, createHudPanels } from './hud.js';
+import { HudEngine } from './orb.js';
 import { shownStats, loadStats } from './hud-stats.js';
 import { createStage } from './stage.js';
-import { connectControlsBar } from './controls-bar.js';
+import { fillStatsCard } from './key-numbers.js';
+import { createHome } from './home.js';
+import { createDashboardData } from './dashboard-data.js';
+import { createAgendaView } from './agenda-view.js';
+import { googleLine } from './context.js';
 import { createStatsEditor } from './stats-editor.js';
 import { createSettings } from './chat-mode.js';
 import { createUI } from './ui.js';
@@ -11,7 +15,7 @@ import { createGoogleTab, googleStatus } from './google-tab.js';
 import { createConversation } from './conversation.js';
 import { chooseVoice, wantsFlux } from './voice/index.js';
 import { browserEarSupported } from './voice/browser.js';
-import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi } from './api.js';
+import { brain, getStatus, getHealth, logProblem, setModel, onMemoryEvent, onGoogleEvent, onActionEvent, setForgetTicks, memoryApi, checkGoogle, decideAction, activityList, onAlertEvent, setAlertTop, alertsApi, remindersApi, settingsApi, onSpendEvent, spendApi, dashboardApi } from './api.js';
 import { chipLook, voicesNeedReload } from './spend-notes.js';
 import { createMemoryPage } from './memory-page.js';
 import { createActivityPage } from './activity-page.js';
@@ -38,9 +42,33 @@ const settings = createSettings(window.localStorage);
 const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = () => reducedQuery.matches;          // Reduce motion: the Mac's setting
 const engine = HudEngine($('hud'));
-const panels = createHudPanels($('hudRoot'), { reduced, contacts: () => engine.contacts() });
-const stage = createStage({ engine, panels, reduced });
-const EXAMPLES = ['What can you do?', 'Tell me something interesting', 'Help me plan a calm morning'];
+const stage = createStage({ engine });
+const dashboard = createDashboardData({
+  reminders: () => remindersApi.list(), agenda: dashboardApi.agenda, attention: dashboardApi.attention,
+  report: (line) => logProblem('dashboard', line),
+});
+const home = createHome({
+  data: dashboard,
+  scope: getScope,
+  onOpen: (what) => {
+    if (what === 'agenda') agendaView.show(true);
+    else if (what === 'reminders') remindersPage.open();
+    else if (what === 'setup') openSetup(true);
+    else if (what === 'approval') { if (settings.chatMode !== 'open') $('panelBtn').click(); $('actionCard').querySelector('button')?.focus(); }
+    else businessPage.open(what);                   // google, leads, website
+  },
+  checkEnquiries: () => bizPost('leads/refresh', { force: true }),
+});
+const agendaView = createAgendaView({ data: dashboard, scope: getScope });
+/** A card on screen. When one appears or ends, the dashboard is read again. */
+const cardStates = new Map();
+function showCard(view) {
+  ui.actionCard(view);
+  if (cardStates.get(view.id) === view.state) return;
+  cardStates.set(view.id, view.state);
+  void dashboard.refresh();
+}
+const EXAMPLES = ['What’s on my agenda today?', 'Check my important emails', 'Help me plan a calm morning'];
 
 // Technical problems go to the log file on the Mac, never on screen.
 window.addEventListener('error', (e) => logProblem('page', `${e.message} @ ${e.filename}:${e.lineno}`));
@@ -52,7 +80,7 @@ let provider = null;
 let fluxWanted = false;    // natural listening (Deepgram Flux) was chosen when the window opened
 
 const ui = createUI({
-  engine, panels, stage,
+  engine, stage,
   settings,
   onAction(action, arg) {
     if (!controller) return;
@@ -84,10 +112,11 @@ onGoogleEvent((ev) => {
 /** "Check again" on the Google notice: no restart needed, the next question just works. */
 async function checkGoogleAgain() {
   const out = await checkGoogle();
+  void showGoogle();
   if (out.ok) {
     ui.clearBanner('google-login'); ui.clearBanner('google-permission'); ui.toast('Google is connected again.');
     // A card that failed on the login is "Ready again": it needs a fresh approval (approval.html K).
-    for (const v of out.actions || []) ui.actionCard(v);
+    for (const v of out.actions || []) showCard(v);
   }
   else if (out.kind === 'google-login') ui.toast('Google’s still signed out.');
   else ui.toast('Google didn’t respond. Try again in a minute.');
@@ -96,7 +125,7 @@ async function checkGoogleAgain() {
 // ---------------------------------------------------------------- approval cards (Steps 3b, 3c)
 // The card comes with a reply; its buttons go straight to the server, which runs it once. Jarvis
 // then says the result in the words the server chose.
-onActionEvent((view) => ui.actionCard(view));
+onActionEvent((view) => showCard(view));
 ui.onActionButton(async (actionId, decision) => {
   if (decision === 'google-signin') { ui.banner('google-login'); return; }
   if (decision === 'google-permission') { ui.banner('google-permission'); return; }
@@ -107,7 +136,7 @@ ui.onActionButton(async (actionId, decision) => {
     else ui.toast('Jarvis didn’t answer, so I can’t tell yet whether that went through. The Activity page will show it.');
     return;
   }
-  ui.actionCard(out.action);
+  showCard(out.action);
   if (out.google === 'login') ui.banner('google-login');
   if (out.google === 'permission') ui.banner('google-permission');
   if (out.say) controller?.sayLine(out.say);
@@ -118,18 +147,20 @@ const activityPage = createActivityPage({ root: $('activity'), list: activityLis
 $('activityBtn').addEventListener('click', () => activityPage.open());
 
 // ---------------------------------------------------------------- reminders and alerts (Step 4a)
-// Alert cards come under the top bar; the server decides what is due and words them (server/alerts.js).
-const remindersPage = createRemindersPage({ root: $('reminders'), api: remindersApi });
+// Alert cards sit above Home; the server decides what is due and words them (server/alerts.js).
+const remindersPage = createRemindersPage({ root: $('reminders'), api: remindersApi, onClose: () => { void dashboard.refresh(); } });
 // Business Edition: the Business page (About your business, Setup, and the business tabs).
 const businessPage = createBusinessPage({
   root: $('business'),
+  // Accounts, enquiries or the website may have changed in there.
+  onClose: () => { void showGoogle(); void dashboard.refresh(); },
   tabs: [
     createInstructionsTab({ scope: getScope }),
     createProfileTab(),
     // "Send…" on a lead closes the page and shows the usual email approval card under Jarvis.
-    createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
+    createLeadsTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
     createWebsiteTab(),
-    createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => ui.actionCard(v)) }),
+    createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
     createGoogleTab({ scope: getScope }),
     createPrivacyTab(),
   ],
@@ -153,12 +184,14 @@ $('businessBtn').addEventListener('click', () => businessPage.open());
 async function autoWebsiteCheck() {
   try {
     const out = await bizPost('website/check', { auto: true });
-    if (out.ok && !out.reused && (out.bad || out.warn)) ui.note(`Website check: ${out.summary} See Business, then Website, for what to do.`);
+    if (out.ok && !out.reused && (out.bad || out.warn)) ui.note(`Website check: ${out.summary} Open Workspace, then Website, for what to do.`);
   } catch { /* the Website tab can still run it */ }
 }
 $('remindersBtn').addEventListener('click', () => remindersPage.open());
 const alertCards = createAlertCards({
-  notices: $('notices'), api: alertsApi, controller: () => controller, settings, ui, stage,
+  notices: $('notices'),
+  // Dismissing or snoozing changes what needs attention.
+  api: { ...alertsApi, act: async (key, action) => { const out = await alertsApi.act(key, action); void dashboard.refresh(); return out; } }, controller: () => controller, settings, ui, stage,
   onSpend: (v) => showSpend(v), openSettings: () => settingsPage.open({ limit: true }),
 });
 setAlertTop(() => alertCards.topKey());
@@ -167,9 +200,10 @@ const settingsPage = createSettingsPage({
   onSpend: (v) => showSpend(v), onClose: () => showSpend(lastSpend),
 });
 $('settingsBtn').addEventListener('click', () => settingsPage.open());
+$('tuneBtn').addEventListener('click', () => settingsPage.open());
 
 // ---------------------------------------------------------------- spending (Step 4b, AC-44 to AC-46)
-// The chip under the clock is always visible and opens Settings at Spending. At the monthly limit the
+// The chip in the top bar is always visible and opens Settings at Spending. At the monthly limit the
 // presence says "Paused" and a notice explains why, with Raise the limit / Continue this month anyway.
 // The server enforces the limit itself; this is what the owner sees.
 let lastSpend = null;
@@ -204,7 +238,7 @@ async function continueAnyway() {
   if (!out.error) ui.toast('OK. I’ll carry on until the month ends.');
 }
 onAlertEvent((ev) => {
-  if (ev.type === 'reminder') { ui.reminderNote(reminderNoteText(ev), ev.kind === 'cancelled' ? null : () => remindersPage.open()); remindersPage.refresh(); }
+  if (ev.type === 'reminder') { ui.reminderNote(reminderNoteText(ev), ev.kind === 'cancelled' ? null : () => remindersPage.open()); remindersPage.refresh(); void dashboard.refresh(); }
   else if (ev.type === 'alert') alertCards.fromReply(ev);
 });
 
@@ -320,25 +354,34 @@ function setupModelMenu(envModel) {
   });
 }
 
+/** The account used here, in the top bar and on Home. */
+async function showGoogle() {
+  const status = await googleStatus(getScope()).catch(() => null);
+  $('googleChip').textContent = googleLine(status);
+}
+
 async function start() {
   // First, so everything asked from here on names the right workspace.
   const workspace = await setupWorkspacePicker({
     workspaceSel: $('workspaceSel'), projectSel: $('projectSel'), projectPick: $('projectPick'),
     onProblem: () => ui.toast('Jarvis couldn’t switch just now. Try again.'),
   });
+  home.start();                       // after the menus: it needs to know the workspace
+  dashboard.start();
   if (workspace) {
-    $('tWorkspace').textContent = workspace.label;
     businessPage.setContext(workspace);
-    if (workspace.kind === 'personal') { $('businessBtn').textContent = 'Workspace'; $('businessBtn').title = 'Instructions, profile, leads, setup and privacy'; }
-    else setTimeout(autoWebsiteCheck, 4000);
+    if (workspace.kind !== 'personal') setTimeout(autoWebsiteCheck, 4000);
   }
-  googleStatus(getScope()).then((g) => { $('tGoogle').textContent = g.connected ? g.account || 'Connected' : 'Not connected'; }).catch(() => {});
+  void showGoogle();
   let status;
   try {
     status = await getStatus(false);
   } catch {
     status = { claude: 'unreachable', voice: { premium: false, status: 'missing' } };
   }
+  home.setOwner(status.owner?.name);
+  ui.setClaude(status.claude);
+  home.setClaude(status.claude);
   setupModelMenu(status.model);
   pausedAtLoad = status.spend?.state === 'paused';
   paidKeys = !!status.voice?.paidKeys;
@@ -351,10 +394,25 @@ async function start() {
 }
 
 // ---------------------------------------------------------------- controls
-connectControlsBar({ bar: $('bar'), menus: [$('modelSel'), $('workspaceSel'), $('projectSel')] });
+// The view toggle changes only what Home shows. Jarvis stays in the workspace in the top bar, and
+// the choice is never saved: a reload or another workspace starts on "Workspace".
+for (const b of document.querySelectorAll('.viewtoggle button')) {
+  b.addEventListener('click', () => {
+    for (const x of document.querySelectorAll('.viewtoggle button')) x.setAttribute('aria-pressed', String(x === b));
+    $('viewWord').textContent = `${b.textContent} view`;
+    dashboard.setView(b.dataset.view);
+  });
+}
+$('googleChip').addEventListener('click', () => businessPage.open('google'));
+$('homeBtn').addEventListener('click', () => { agendaView.show(false); $('home').scrollTop = 0; });
+$('agendaBtn').addEventListener('click', () => agendaView.show(true));
+$('homeAgendaOpen').addEventListener('click', () => agendaView.show(true));
+const clockNow = () => { $('clock').textContent = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+clockNow();
+setInterval(clockNow, 1000);
 
 // The numbers on the card: only the owner's own typing, kept in this browser's storage on the Mac.
-const statsEditor = createStatsEditor({ settings, onChange: (shown) => panels.setStats(shown) });
+const statsEditor = createStatsEditor({ settings, onChange: (shown) => fillStatsCard($('cardBox'), shown) });
 $('statsBtn').addEventListener('click', (e) => {
   // Closing the editor gives focus back to whatever had it. After a mouse click that must not be Edit,
   // or Space would open the editor again instead of talking. With the keyboard (detail 0) it must.
@@ -385,7 +443,7 @@ $('composer').addEventListener('submit', (e) => {
 // Keyboard (design-notes.md, Accessibility): Space talk/end/interrupt, Esc stop, C chat panel, / type.
 const keys = createKeyHandler({
   doc: document,
-  blocked: () => setup.visible || memoryPage.visible || activityPage.visible || statsEditor.visible || remindersPage.visible || settingsPage.visible || businessPage.visible || !$('stopped').hidden,
+  blocked: () => setup.visible || memoryPage.visible || activityPage.visible || statsEditor.visible || remindersPage.visible || settingsPage.visible || businessPage.visible || $('attDialog').open || !$('stopped').hidden,
   controller: () => controller,
   ui,
   prime: () => voice?.mouth.prime(),
@@ -452,12 +510,7 @@ function loop(now) {
   }
 }
 
-panels.setStats(shownStats(loadStats(settings)), { countUp: true });
-stage.layout({ instant: true });
-panels.start();
-requestAnimationFrame((now) => {
-  $('hudRoot').classList.add('on');                  // fades in over 0.7 s
-  panels.startCountUp();
-  loop(now);
-});
+fillStatsCard($('cardBox'), shownStats(loadStats(settings)));
+stage.layout();
+requestAnimationFrame(loop);
 start();

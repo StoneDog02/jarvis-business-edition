@@ -20,6 +20,7 @@ import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
 import { createGoogleProfiles } from './google-profiles.js';
 import { createAgenda } from './agenda.js';
+import { createDashboard } from './dashboard.js';
 import { createApprovals, approvalAnswer, APPROVAL_MS, TIMED_OUT_LINE, KINDS } from './approvals.js';
 import { createActivity, activityRow } from './activity.js';
 import { notePeople, addressesIn } from './tools/people.js';
@@ -257,7 +258,9 @@ export function createApp({
     (meta.actionNotes ||= []).push(text);
     if (meta.actionNotes.length > 10) meta.actionNotes.shift();
   }
+  let dashboard = null;
   const approvals = createApprovals({
+    onRan: (a) => { if (a.kind.startsWith('event-')) dashboard?.agendaChanged(); },
     writer, reader: googleReader, activity, logs, accountFor: (scope) => accounts.resolve(scope || DEFAULT_SCOPE), timeoutMs: approvalMs, ...(recheckMs ? { recheckMs } : {}),
     onNote: noteFor,
     onDone(a, answer) {
@@ -441,6 +444,7 @@ export function createApp({
     contexts.set(scope.id, c);
     return c;
   }
+  dashboard = createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs });
   /** What Claude gets after the fixed instructions: this workspace only, plus inherited facts. */
   function factsFor(ws) {
     const inherited = ws.parent?.memory.listFacts() ?? [];
@@ -1030,6 +1034,7 @@ export function createApp({
               await readerFor(scope.id).call('calendar events list', { calendarId: 'primary', maxResults: 1, timeMin: new Date().toISOString(), fields: 'items(id)' });
               void alerts.refreshCalendar({ force: true });   // heads-ups can come again
               // Cards that failed on the login are "Ready again": they need a fresh approval.
+              dashboard.agendaChanged();
               send(res, 200, { ok: true, actions: approvals.readyAgain(String(body.sessionId || '')) });
             } catch (err) {
               send(res, 200, { ok: false, kind: err.kind || 'google-error' });
@@ -1059,6 +1064,7 @@ export function createApp({
             if (['confirm', 'disconnect', 'assign', 'relink'].includes(act)) {
               approvals.dropStale();
               alerts.accountsChanged();
+              dashboard.agendaChanged();
             }
             send(res, out.ok ? 200 : 409, { ...out, ...await accounts.view(scope.id) });
             return;
@@ -1098,6 +1104,15 @@ export function createApp({
             if (!act) { send(res, 400, { kind: 'bad' }); return; }
             const out = await alerts.openBrief(act, scopeOf(body)?.id);
             send(res, out.ok ? 200 : 409, out);
+            return;
+          }
+          // ---- Home and the Agenda page: no Claude, no Gmail (server/dashboard.js)
+          case '/api/agenda':
+          case '/api/attention': {
+            const scope = scopeOf(body);
+            if (!scope) { send(res, 400, { kind: 'scope' }); return; }
+            const view = body.view === 'everything' ? 'everything' : 'workspace';
+            send(res, 200, await dashboard[url.pathname.slice('/api/'.length)](scope.id, view));
             return;
           }
           case '/api/reminders/list': {
@@ -1260,6 +1275,7 @@ export function createApp({
   // server/index.js reads the calendar every few minutes while Jarvis runs (meeting heads-ups).
   handle.alerts = alerts;
   handle.google = accounts;
+  handle.reminders = reminders;     // tests
   handle.spend = spend;
   handle.workspaces = workspaces;
   return handle;

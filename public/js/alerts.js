@@ -7,7 +7,7 @@
 // Notification permission is only ever asked for from a click: in Settings, or the one-time line
 // on an alert card.
 
-import { alertPlan, headingText, foldedText, NOTIFY_HELP } from './alert-notes.js';
+import { alertPlan, headingText, foldedText, briefLine, NOTIFY_HELP } from './alert-notes.js';
 
 export const POLL_MS = 5000;
 const SNOOZED_SHOWN_MS = 2000;           // "Snoozed until 16:10" stays this long (alerts.html 4)
@@ -101,7 +101,7 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
     if (rest.length) {
       const older = el('div', 'alfold');
       for (const v of rest) {
-        if (v.kind === 'away') { older.appendChild(card(v)); continue; }
+        if (v.kind === 'away' || banner(v)) { older.appendChild(card(v)); continue; }
         const row = el('div', 'alrow small');
         row.append(el('span', 'grow', local.get(v.key)?.line || foldedText(v)));
         if (!local.has(v.key)) row.appendChild(button('Show', 'btn xs', () => { picked = v.key; draw(); }));
@@ -113,7 +113,19 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
     stage.layout();
   }
 
+  /** A brief that is only being offered takes one row, wherever it is in the list. */
+  const banner = (v) => v.kind === 'brief' && !v.brief && !local.has(v.key);
+
   function card(v) {
+    if (banner(v)) {
+      const b = el('div', 'notice alert k-brief briefbar');
+      b.dataset.key = v.key;
+      b.setAttribute('role', 'group');
+      b.setAttribute('aria-label', v.heading);
+      b.appendChild(el('span', 'grow', briefLine(v)));
+      for (const [label, action, primary] of v.buttons || []) b.appendChild(button(label, primary ? 'btn xs primary' : 'btn xs', () => press(v, action)));
+      return b;
+    }
     const c = el('div', `notice ticks alert k-${v.kind}${v.quiet ? ' quiet' : ''}`);
     c.dataset.key = v.key;
     c.setAttribute('role', 'group');
@@ -195,11 +207,17 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
     if (action === 'play' || action === 'show') {
       const out = await api.brief(action);
       if (out.error) { ui.toast('I couldn’t open the brief just now. Try again in a moment.'); return; }
-      replace(out.view);
-      if (action === 'play' && out.say) {
-        if (settings.muted) ui.toast('Voice is muted, so the brief is on screen.');
-        else controller()?.sayAside(out.say);
+      // Heard: its words go in the transcript and it leaves Home. Muted or "show": it stays to be read.
+      if (action === 'play' && out.say && !settings.muted && controller()) {
+        const line = ui.jarvisBegin();
+        line.append(out.say);
+        line.done();
+        controller().sayAside(out.say);
+        await act(v.key, 'dismiss');
+        return;
       }
+      replace(out.view);
+      if (action === 'play' && out.say && settings.muted) ui.toast('Voice is muted, so the brief is on screen.');
       return;
     }
     await act(v.key, action);
@@ -280,7 +298,11 @@ export function createAlertCards({ notices, api, controller, settings, ui, stage
     /** A spoken answer handled by the server ("done", "snooze", "yes" to the brief). */
     fromReply(ev) {
       if (ev.kind === 'acted') applied(ev.result);
-      else if (ev.kind === 'brief') replace(ev.view);
+      else if (ev.kind === 'brief') {
+        replace(ev.view);
+        // Said "yes": Jarvis's reply is the brief, so the card has done its job.
+        if (ev.view?.spoken && !settings.muted) { void act(ev.view.key, 'dismiss'); return; }
+      }
       void refresh();
     },
   };

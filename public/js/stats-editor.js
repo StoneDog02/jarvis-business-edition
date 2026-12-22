@@ -1,9 +1,9 @@
-// The small editor for the Key Metrics card: up to 4 numbers, a title and a progress bar, typed by
+// The small editor for the key numbers card: up to 4 numbers, a title and a progress bar, typed by
 // The owner (the form, limits and checks come from Jarvis Studio). Saved as he types in Chrome's storage
 // on this Mac; nothing is sent anywhere. A native <dialog>, so focus stays inside it and Esc closes it.
 
 import { shownStats, halfRows, loadStats, saveStats, charCount, STATS_LIMITS, STATS_WORDS } from './hud-stats.js';
-import { fillStatsCard } from './hud.js';
+import { fillStatsCard } from './key-numbers.js';
 
 const $ = (id) => document.getElementById(id);
 

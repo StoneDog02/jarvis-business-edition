@@ -231,6 +231,11 @@ async function call(pathName, body = {}) {
     return { error: 'server-down' };
   }
 }
+/** Home and the Agenda page. `view`: 'workspace' or 'everything'. Neither calls Claude. */
+export const dashboardApi = {
+  agenda: (view) => call('/api/agenda', { view }),
+  attention: (view) => call('/api/attention', { view }),
+};
 export const alertsApi = {
   poll: () => call('/api/alerts/poll'),
   act: (key, action) => call('/api/alerts/act', { key, action }),

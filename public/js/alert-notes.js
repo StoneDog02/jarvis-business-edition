@@ -43,3 +43,9 @@ export function reminderNoteText(ev) {
   if (ev.kind === 'cancelled') return `Reminder cancelled · ${r.text}`;
   return `${ev.kind === 'changed' ? 'Reminder changed' : 'Reminder set'} · ${r.text} · ${when}`;
 }
+
+/** The morning brief's slim banner: "Morning brief ready · 3 events · 2 important emails". */
+export function briefLine(view) {
+  const counts = String(view.lines?.[0] || '').replace(/\.$/, '').split(', ').filter(Boolean);
+  return ['Morning brief ready', ...counts, ...(view.quiet ? ['Quiet hours'] : [])].join(' · ');
+}
