@@ -24,7 +24,7 @@ export function createSources({ root = null, logs = null, adapters = [], now = (
     const record = store.get(scope, type);
     return {
       available: true, type, name: adapter.name, connected: !!record,
-      capabilities: record?.capabilities ?? adapter.capabilities,
+      capabilities: adapter.capabilities,
       sourceOfTruth: adapter.sourceOfTruth,
       account: record?.account ?? null, organization: record?.organization ?? null,
       health: record?.health ?? null, connectedAt: record?.connectedAt ?? null,

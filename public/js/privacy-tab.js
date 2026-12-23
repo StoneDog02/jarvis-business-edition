@@ -8,6 +8,7 @@ export const DELETES = [
   'About your business pages, your profile, and your name and business name',
   'Enquiries found and their draft replies',
   'Quotes and website reports',
+  'Your pinned ticket order and launch links',
   `${assistantName()}’s own logs`,
 ];
 export const KEEPS = 'Your keys, your Google sign-ins, your connected sources (like Linear), your settings (like quiet hours and the spending limit) and this month’s spending total, so the limit keeps protecting you.';

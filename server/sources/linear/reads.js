@@ -6,7 +6,9 @@
 // blocks. Anything Claude infers from a ticket's words is its own opinion, said as such.
 
 export const PAGE_SIZE = 25;            // keeps one query well under Linear's 10,000-point limit
-export const MAX_PAGES = 8;
+export const MAX_PAGES = 40;           // 1,000 tickets; past that a check counts as partial
+export const LINK_PAGE = 100;
+const LINK_PAGES = 5;
 const FINISHED = ['completed', 'canceled', 'duplicate'];
 
 const REF = 'identifier title completedAt state { name type }';
@@ -15,7 +17,7 @@ const BRIEF = `
   state { name type }
   assignee { id name }
   team { key name }
-  project { name targetDate }
+  project { id name targetDate }
   projectMilestone { name targetDate }
   labels(first: 10) { nodes { name } }
   parent { ${REF} }
@@ -47,6 +49,53 @@ export const ISSUE_QUERY = `query Issue($id: String!, $withComments: Boolean!) {
     }
   }
 }`;
+
+export const SEARCH_MAX = 25;
+
+export const SEARCH_QUERY = `query SearchIssues($filter: IssueFilter!, $first: Int!) {
+  issues(filter: $filter, first: $first, orderBy: updatedAt) {
+    nodes { ${BRIEF} }
+    pageInfo { hasNextPage }
+  }
+}`;
+
+export const LINKS_QUERY = `query IssueLinks($id: String!, $first: Int!, $after: String, $afterInverse: String) {
+  issue(id: $id) {
+    relations(first: $first, after: $after) { nodes { type relatedIssue { ${REF} } } pageInfo { hasNextPage endCursor } }
+    inverseRelations(first: $first, after: $afterInverse) { nodes { type issue { ${REF} } } pageInfo { hasNextPage endCursor } }
+  }
+}`;
+
+/** A ticket with more links than the list query carries: read them all, so no blocker is missed. */
+async function allLinks(client, key, raw) {
+  if (!raw.relations?.pageInfo?.hasNextPage && !raw.inverseRelations?.pageInfo?.hasNextPage) return raw;
+  const relations = []; const inverse = [];
+  let after = null; let afterInverse = null; let more = true;
+  for (let page = 0; page < LINK_PAGES && more; page++) {
+    const { issue } = await client.query(key, LINKS_QUERY, { id: raw.identifier, first: LINK_PAGE, after, afterInverse });
+    // A list that has ended gives nothing more after its last cursor.
+    relations.push(...issue.relations.nodes); inverse.push(...issue.inverseRelations.nodes);
+    after = issue.relations.pageInfo.endCursor ?? after;
+    afterInverse = issue.inverseRelations.pageInfo.endCursor ?? afterInverse;
+    more = issue.relations.pageInfo.hasNextPage || issue.inverseRelations.pageInfo.hasNextPage;
+  }
+  return { ...raw, relations: { nodes: relations, pageInfo: { hasNextPage: more } }, inverseRelations: { nodes: inverse, pageInfo: { hasNextPage: more } } };
+}
+
+/** Any of the terms in a title, description, project name or label. */
+export function searchFilter(terms, { includeFinished = false } = {}) {
+  const or = terms.flatMap((t) => [
+    { title: { containsIgnoreCase: t } }, { description: { containsIgnoreCase: t } },
+    { project: { name: { containsIgnoreCase: t } } }, { labels: { name: { containsIgnoreCase: t } } },
+  ]);
+  return { or, ...(includeFinished ? {} : { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } }) };
+}
+
+/** Tickets the key can see that match, whoever they're assigned to. `more`: not all were read. */
+export async function searchIssues(client, key, terms, options) {
+  const data = await client.query(key, SEARCH_QUERY, { filter: searchFilter(terms, options), first: SEARCH_MAX });
+  return { issues: data.issues.nodes.map(shape), more: !!data.issues.pageInfo.hasNextPage };
+}
 
 const list = (c) => (Array.isArray(c?.nodes) ? c.nodes : []);
 const open = (issue) => !FINISHED.includes(issue?.state?.type);
@@ -82,7 +131,7 @@ export async function assignedIssues(client, key) {
   for (let page = 0; page < MAX_PAGES; page++) {
     const data = await client.query(key, ASSIGNED_QUERY, { first: PAGE_SIZE, after });
     const found = data.viewer.assignedIssues;
-    issues.push(...found.nodes.map(shape));
+    for (const raw of found.nodes) issues.push(shape(await allLinks(client, key, raw)));
     if (!found.pageInfo.hasNextPage) return { issues, truncated: false };
     after = found.pageInfo.endCursor;
   }
@@ -92,51 +141,13 @@ export async function assignedIssues(client, key) {
 /** One ticket by its identifier ("BIQ-123"), assigned to the owner or not. */
 export async function issueDetail(client, key, identifier, { comments = false } = {}) {
   const data = await client.query(key, ISSUE_QUERY, { id: identifier, withComments: comments });
-  const raw = data.issue;
+  const raw = await allLinks(client, key, data.issue);
   const all = list(raw.comments).slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   return { ...shape(raw), comments: comments ? all : null, moreComments: !!raw.comments?.pageInfo?.hasNextPage };
 }
-
-// ---------------------------------------------------------------- "what should I work on next?"
-
-const rank = (i) => (i.priority >= 1 && i.priority <= 4 ? i.priority : 5);   // 1 urgent … 4 low, 0 none
-const WEEK = 7;
 
 /** Whole days from `today` to a YYYY-MM-DD date (negative: overdue). */
 export function daysUntil(date, today) {
   if (!date) return null;
   return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
-}
-
-/** The reasons a ticket ranks where it does, and its tier (lower is sooner). */
-export function reasons(issue, today) {
-  const days = daysUntil(issue.dueDate, today);
-  const unblocks = issue.links.blocks.filter(open);
-  const due = days === null ? null : days < 0 ? 'overdue' : days === 0 ? 'due today' : days <= WEEK ? `due in ${days} day${days === 1 ? '' : 's'}` : null;
-  const why = [];
-  if (rank(issue) === 1) why.push('urgent');
-  if (due) why.push(due);
-  if (issue.state?.type === 'started') why.push('already in progress');
-  if (unblocks.length) why.push(`unblocks ${unblocks.map((u) => u.identifier).join(', ')}`);
-  if (rank(issue) === 2) why.push('high priority');
-  const tier = rank(issue) === 1 || (days !== null && days < 0) ? 1
-    : issue.state?.type === 'started' ? 2
-      : unblocks.length ? 3
-        : rank(issue) === 2 || (days !== null && days <= WEEK) ? 4 : 5;
-  return { tier, why };
-}
-
-const BACKLOG = { started: 0, unstarted: 1, backlog: 2, triage: 3 };
-
-/** The tickets that can be worked on, soonest first, and the blocked ones apart. */
-export function workOrder(issues, today) {
-  const ranked = issues.map((issue) => ({ issue, ...reasons(issue, today) }));
-  ranked.sort((a, b) => a.tier - b.tier || rank(a.issue) - rank(b.issue)
-    || (BACKLOG[a.issue.state?.type] ?? 9) - (BACKLOG[b.issue.state?.type] ?? 9)
-    || String(a.issue.dueDate || '9999').localeCompare(String(b.issue.dueDate || '9999'))
-    || String(a.issue.createdAt).localeCompare(String(b.issue.createdAt)));
-  return {
-    ready: ranked.filter((r) => !r.issue.blockedBecause.length),
-    blocked: ranked.filter((r) => r.issue.blockedBecause.length),
-  };
 }

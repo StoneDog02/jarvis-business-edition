@@ -177,7 +177,7 @@ body[data-link="offline"] .sysline i{background:var(--amber)}
 button.att{cursor:pointer;border-radius:6px}
 button.att:hover .atttext{color:var(--hcy)}
 .att::before{content:"";flex:none;width:20px;height:20px;background:var(--amber);-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
-.att.k-reminder{--i:var(--i-clock)}.att.k-claude,.att.k-signin,.att.k-website{--i:var(--i-alert)}.att.k-enquiry{--i:var(--i-mail)}.att.k-approval{--i:var(--i-check)}
+.att.k-reminder{--i:var(--i-clock)}.att.k-claude,.att.k-signin,.att.k-website{--i:var(--i-alert)}.att.k-enquiry{--i:var(--i-mail)}.att.k-linear{--i:var(--i-alert)}.att.k-approval{--i:var(--i-check)}
 .attwhat{flex:none;color:var(--amber);font-weight:600;font-size:13px}
 .atttext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #homeAttention .att{flex:1 1 100%}
@@ -781,3 +781,7 @@ dialog.sheet::backdrop{background:rgba(1,6,20,.8)}
   .jarvis .approval{padding:10px 12px}
   .jarvis .approval.act{gap:5px}
 }
+
+.rmrow{align-items:flex-start}
+.rmrow .btns{flex-wrap:wrap;justify-content:flex-end}
+.bizbody .warnline{color:var(--amber)}

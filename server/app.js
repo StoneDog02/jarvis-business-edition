@@ -22,6 +22,9 @@ import { createMemoryStore, REDACTED } from './memory.js';
 import { findTool } from './tools/index.js';
 import { createSources } from './sources/index.js';
 import { createLinearAdapter } from './sources/linear/index.js';
+import { createLinearRoadmap, SCOPE as LINEAR_SCOPE } from './sources/linear/service.js';
+import { roadmapRequest } from './sources/linear/api.js';
+import { createLinearMonitor } from './sources/linear/monitor.js';
 import { handleMemoryApi, yesOrNo } from './memory-api.js';
 import { createGoogle, createGoogleWriter, GoogleError } from './google.js';
 import { createGoogleProfiles } from './google-profiles.js';
@@ -283,6 +286,9 @@ export function createApp({
   // Connected sources (server/sources): each belongs to one workspace.
   const linear = createLinearAdapter({ fetchImpl: linearFetch });
   sources = createSources({ root: dataRoot, logs, adapters: [linear], now: clock.now });
+  const roadmap = createLinearRoadmap({ sources, client: linear.client, root: dataRoot, logs, now: clock.now });
+  // Quiet 9:00 and 16:00 Denver checks (server/index.js calls tick every minute).
+  const monitor = createLinearMonitor({ roadmap, sources, root: dataRoot, logs, now: clock.now });
   // Every calendar together (server/agenda.js). Email and Drive never go through this.
   const agenda = createAgenda({ accounts, workspaces, readerFor });
   /** Kept in a chat in place of a reply that used another workspace's calendar. */
@@ -486,7 +492,7 @@ export function createApp({
     contexts.set(scope.id, c);
     return c;
   }
-  dashboard = createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs });
+  dashboard = createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs, linear: monitor });
   /** What Claude gets after the fixed instructions: this workspace only, plus inherited facts. */
   function factsFor(ws) {
     const inherited = ws.parent?.memory.listFacts() ?? [];
@@ -792,7 +798,7 @@ export function createApp({
         if (ticketsRead && ['remember', 'update_memory'].includes(name)) {
           return { result: 'Not saved: Linear was read in this reply, and ticket details are never copied into memory, because Linear keeps them up to date. If the owner asked you to remember something of their own, ask them to say it again as its own request.', needsReply: true, isError: true };
         }
-        if (tool.lookup === 'linear') ticketsRead = true;
+        if (name.startsWith('linear_')) ticketsRead = true;
         if (tool.lookup) emit({ type: 'lookup', what: tool.lookup, quiet: !written.trim() });
         // Tools get the Google reader, a way to put up a card, and the Activity record to read:
         // never the writer, and never a way to approve.
@@ -812,7 +818,9 @@ export function createApp({
           // Only what was done in this workspace (older entries count as Personal).
           activity: { list: (o) => activity.list(o).filter((e) => (e.scope || DEFAULT_SCOPE) === scope.id) },
           business: { leads: ws.leads, website: ws.website },
-          linear: { client: linear.client, use: (work) => sources.use(scope.id, 'linear', work) },
+          // Only a workspace with Linear connected has these tools at all.
+          linear: scope.id === LINEAR_SCOPE ? roadmap : null,
+          linearMonitor: scope.id === LINEAR_SCOPE ? monitor : null,
         });
         if (abort.signal.aborted) { dropUnseen(); return { result: 'Stopped: The owner interrupted.', isError: true }; }
         for (const ev of out.events || []) emit(ev);
@@ -1216,7 +1224,21 @@ export function createApp({
               : act === 'check' ? await sources.check(scope.id, type)
                 : act === 'disconnect' ? sources.disconnect(scope.id, type)
                   : { ok: true };
-            send(res, out.ok ? 200 : 409, { ...out, source: sources.view(scope.id, type) });
+            // Disconnecting ends the watching. After connecting, the next tick takes the first (quiet) check.
+            if (type === 'linear' && out.ok && act === 'disconnect') monitor.forget();
+            send(res, out.ok ? 200 : 409, { ...out, source: sources.view(scope.id, type), ...(type === 'linear' && scope.id === LINEAR_SCOPE ? { monitoring: monitor.status() } : {}) });
+            return;
+          }
+          // ---- The Roadmap tab: read and drawn by code, no Claude. Pins and links are the owner's own clicks.
+          case '/api/linear/roadmap':
+          case '/api/linear/pin':
+          case '/api/linear/workstream':
+          case '/api/linear/refresh':
+          case '/api/linear/dismiss': {
+            const scope = scopeOf(body);
+            if (scope?.id !== LINEAR_SCOPE) { send(res, 409, { ok: false, kind: 'unavailable' }); return; }
+            const out = await roadmapRequest(roadmap, url.pathname.slice('/api/linear/'.length), body, monitor);
+            send(res, out.ok ? 200 : 409, out);
             return;
           }
           case '/api/action': {
@@ -1462,6 +1484,7 @@ export function createApp({
   handle.google = accounts;
   handle.reminders = reminders;     // tests
   handle.spend = spend;
+  handle.linearMonitor = monitor;
   handle.workspaces = workspaces;
   return handle;
 }

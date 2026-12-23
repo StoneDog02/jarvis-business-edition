@@ -16,6 +16,7 @@ import { createSettings } from './chat-mode.js';
 import { createUI } from './ui.js';
 import { createGoogleTab, googleStatus } from './google-tab.js';
 import { createSourcesTab } from './sources-tab.js';
+import { createRoadmapTab } from './roadmap-tab.js';
 import { createConversation } from './conversation.js';
 import { chooseVoice, createMouth, voiceFor, wantsFlux } from './voice/index.js';
 import { createVoiceSettings } from './voice-settings.js';
@@ -179,6 +180,7 @@ const businessPage = createBusinessPage({
     createWebsiteTab(),
     createQuotesTab({ sessionId: currentSessionId, onCards: (views) => views.forEach((v) => showCard(v)) }),
     createGoogleTab({ scope: getScope }),
+    createRoadmapTab({ scope: getScope }),
     createSourcesTab({ scope: getScope }),
     createPrivacyTab(),
   ],
@@ -303,6 +305,7 @@ function openItem(item) {
   if (item.type === 'reminder') remindersPage.open();
   else if (item.type === 'approval') { if (!item.mine || !ui.reviewCard(item.ref)) attentionPage.open(); }
   else if (!item.here) attentionPage.open();
+  else if (item.type === 'linear') { if (item.url) window.open(item.url, '_blank', 'noopener'); else businessPage.open('roadmap'); }
   else if (item.type === 'claude') openSetup(true);
   else if (item.type === 'signin') businessPage.open('google');
   else if (item.type === 'website') businessPage.open('website');
@@ -326,9 +329,12 @@ async function onAttention(name, item) {
     void remindersPage.refresh();
   } else if (name === 'not-enquiry') out = await bizPost('leads/dismiss', { id: item.ref });
   else if (name === 'dismiss-failed') out = await dashboardApi.dismissFailed(item.ref);
+  else if (name === 'dismiss-linear') out = await bizLinear('dismiss', { scope: item.scope, issueId: item.ref });
   await dashboard.refresh();
   return out && !out.error && out.ok !== false ? '' : 'That didn’t work. It may already have been dealt with.';
 }
+
+const bizLinear = async (name, body) => (await fetch(`/api/linear/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
 
 /** After "Switch to …": finish the journey in the workspace just opened. */
 function arrive(scope) {

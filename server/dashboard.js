@@ -20,9 +20,9 @@ const GOOGLE_KINDS = ['google-login', 'google-permission', 'google-missing', 'go
 /** Which things matter most where. Approvals run out, so they lead wherever work is waiting. */
 export const ORDER = {
   personal: ['reminder', 'signin', 'approval', 'enquiry', 'website'],
-  bodyiq: ['approval', 'enquiry', 'website', 'signin', 'reminder'],
+  bodyiq: ['approval', 'linear', 'enquiry', 'website', 'signin', 'reminder'],
   freelance: ['reminder', 'approval', 'signin', 'enquiry', 'website'],
-  everything: ['approval', 'signin', 'reminder', 'enquiry', 'website'],
+  everything: ['approval', 'signin', 'linear', 'reminder', 'enquiry', 'website'],
 };
 
 /** How soon an item wants doing: the Attention page's groups, and the order Home takes its top few from. */
@@ -47,7 +47,7 @@ export function visible(item, here, view) {
   return s === here || s.startsWith(`${here}/`) || (here.includes('/') && s === here.split('/')[0]);
 }
 
-export function createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs = null }) {
+export function createDashboard({ accounts, workspaces, readerFor, reminders, approvals, contextFor, clock, logs = null, linear = null }) {
   const cache = new Map();   // account + login -> { at, result: Promise, failed }
 
   const allScopes = () => workspaces.list().flatMap((w) => [w.id, ...w.projects.map((p) => `${w.id}/${p.id}`)]);
@@ -196,10 +196,23 @@ export function createDashboard({ accounts, workspaces, readerFor, reminders, ap
       });
     }
 
+    // Linear (BODYiQ only): from the monitor's last check and what was last read. Never a new read.
+    let more = 0;
+    if (linear && visible('bodyiq', here, view)) {
+      const found = linear.attention();
+      more = found.more;
+      for (const r of found.rows) {
+        add('linear', 'bodyiq', {
+          id: `linear|${r.issueId}`, ref: r.issueId, title: `${r.identifier} ${r.title}`.trim(), detail: r.what, why: r.why, next: r.next, also: r.also,
+          url: r.url, level: r.level, rank: r.place, at: r.since,
+        });
+      }
+    }
+
     const order = ORDER[view === 'everything' ? 'everything' : here.split('/')[0]] || ORDER.everything;
     // Now, then waiting, then whenever (a website with only things "to look at").
-    items.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (order.indexOf(a.type) - order.indexOf(b.type)) || ((a.at || 0) - (b.at || 0)));
-    return { at: t, view, items, enquiries };
+    items.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (order.indexOf(a.type) - order.indexOf(b.type)) || ((a.rank ?? 0) - (b.rank ?? 0)) || ((a.at || 0) - (b.at || 0)));
+    return { at: t, view, items, enquiries, ...(more ? { linearMore: more } : {}) };
   }
 
   return { agenda, attention, sources, agendaChanged: () => cache.clear() };

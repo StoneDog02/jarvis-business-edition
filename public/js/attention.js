@@ -3,12 +3,12 @@
 
 import { assistantName } from './identity.js';
 export const FILTERS = [
-  ['all', 'All'], ['approval', 'Approvals'], ['reminder', 'Reminders'], ['enquiry', 'Enquiries'], ['issue', 'Issues'],
+  ['all', 'All'], ['approval', 'Approvals'], ['reminder', 'Reminders'], ['enquiry', 'Enquiries'], ['linear', 'Development'], ['issue', 'Issues'],
 ];
 export const GROUPS = [['now', 'Now'], ['waiting', 'Waiting'], ['later', 'When you have a moment']];
 
 /** Sign-in, website and Claude key problems are all "Issues". */
-export const filterOf = (type) => (['approval', 'reminder', 'enquiry'].includes(type) ? type : 'issue');
+export const filterOf = (type) => (['approval', 'reminder', 'enquiry', 'linear'].includes(type) ? type : 'issue');
 
 /**
  * The server's items, plus the one only the window knows about: Claude can't be reached.
@@ -24,8 +24,8 @@ export function attentionList(attention, claude) {
 /** "Switch to Takeoffs": the project's own name, else the workspace's. */
 export const switchLabel = (context) => `Switch to ${String(context || '').split('/').at(-1).trim()}`;
 
-const PRIMARY = { reminder: ['done', 'Done'], enquiry: ['open', 'Open'], signin: ['open', 'Reconnect'], website: ['open', 'View report'], claude: ['open', 'Fix'] };
-const SECONDARY = { reminder: ['snooze', 'Snooze 10 min'], enquiry: ['not-enquiry', 'Not an enquiry'] };
+const PRIMARY = { reminder: ['done', 'Done'], enquiry: ['open', 'Open'], signin: ['open', 'Reconnect'], website: ['open', 'View report'], claude: ['open', 'Fix'], linear: ['open', 'Open in Linear'] };
+const SECONDARY = { reminder: ['snooze', 'Snooze 10 min'], enquiry: ['not-enquiry', 'Not an enquiry'], linear: ['dismiss-linear', 'Dismiss'] };
 
 /**
  * A row's buttons: { primary: [act, label] | null, secondary: [act, label] | null, note }.

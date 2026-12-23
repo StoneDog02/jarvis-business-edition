@@ -14,6 +14,7 @@ const EMPTY = {
   approval: ['No approvals waiting', `When ${assistantName()} wants to send or change something, it asks first and is listed here.`],
   reminder: ['No overdue reminders', 'A reminder appears here once its time has come, until you mark it done.'],
   enquiry: ['No enquiries waiting', 'Customer enquiries that are urgent, or unanswered for over a day, show up here.'],
+  linear: ['Nothing new in development', 'Linear tickets show up here when they are assigned, blocked, unblocked, due, stale or a launch is at risk.'],
   issue: ['No problems', 'Google sign-in, website and connection problems show up here.'],
 };
 
@@ -82,6 +83,11 @@ export function createAttentionPage({ root, data, claude, act, check, blocked = 
     meta.appendChild(el('span', '', [detail, age].filter(Boolean).join(' · ')));
     grow.appendChild(meta);
     if (item.type === 'enquiry') grow.appendChild(el('div', 'meta', [item.address && `${item.from} <${item.address}>`, item.subject].filter(Boolean).join(' · ')));
+    if (item.type === 'linear') {
+      grow.appendChild(el('div', 'meta', `Why it matters: ${item.why}`));
+      grow.appendChild(el('div', 'meta', `Next: ${item.next}`));
+      if (item.also?.length) grow.appendChild(el('div', 'meta', `Also: ${item.also.join('; ')}`));
+    }
     if (note) grow.appendChild(el('div', 'meta', note));
     const wait = primary?.[0] === 'switch' ? blocked() : '';
     if (wait) grow.appendChild(el('div', 'meta warnline', wait));
@@ -142,7 +148,7 @@ export function createAttentionPage({ root, data, claude, act, check, blocked = 
     alert.hidden = !problem;
 
     // Redrawn only when something on it changed, keeping a keyboard user on the same button.
-    const sig = JSON.stringify([items, filter, s.view, s.restart, !!s.attention, s.failed.attention, [...busy], checking, problem, blocked(), Math.floor(now / 60000), s.attention?.enquiries]);
+    const sig = JSON.stringify([items, filter, s.view, s.restart, !!s.attention, s.failed.attention, [...busy], checking, problem, blocked(), Math.floor(now / 60000), s.attention?.enquiries, s.attention?.linearMore]);
     if (sig === drawn) return;
     drawn = sig;
     const had = sheet.contains(document.activeElement) ? document.activeElement.dataset.key : '';
@@ -164,6 +170,7 @@ export function createAttentionPage({ root, data, claude, act, check, blocked = 
       list.append(...group.map((i) => row(i, s.view, now)));
       content.append(el('h2', 'mgroup', name), list);
     }
+    if (s.attention?.linearMore && ['all', 'linear'].includes(filter)) content.appendChild(el('p', 'meta', `${s.attention.linearMore} more development items aren’t shown. The Roadmap tab has everything.`));
     drawEnquiries(s, now);
     if (had) sheet.querySelector(`[data-key="${CSS.escape(had)}"]`)?.focus();
   }

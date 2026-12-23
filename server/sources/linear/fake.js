@@ -52,6 +52,13 @@ export function fakeLinearFetch({ issues = SAMPLE(), others = [], respond = null
     if (instead) return instead;
     if (request.key.includes('bad')) return answer({ errors: [{ message: 'Authentication required', extensions: { code: 'AUTHENTICATION_ERROR' } }] }, 401);
     if (/^query Viewer/.test(query)) return answer({ data: { viewer: FAKE_VIEWER } });
+    if (/^query SearchIssues/.test(query)) {
+      const terms = variables.filter.or.map((c) => c.title?.containsIgnoreCase).filter(Boolean).map((t) => t.toLowerCase());
+      const open = !!variables.filter.state;
+      const nodes = [...issues, ...others].filter((i) => !(open && i.state.type === 'completed')
+        && terms.some((t) => [i.title, i.description, i.project?.name, ...i.labels.nodes.map((l) => l.name)].some((x) => String(x || '').toLowerCase().includes(t))));
+      return answer({ data: { issues: { nodes: nodes.slice(0, variables.first), pageInfo: { hasNextPage: nodes.length > variables.first } } } });
+    }
     if (/^query AssignedIssues/.test(query)) {
       const from = Number(variables.after || 0);
       const to = from + Math.min(variables.first, PAGE_SIZE);
@@ -59,6 +66,13 @@ export function fakeLinearFetch({ issues = SAMPLE(), others = [], respond = null
     }
     const found = [...issues, ...others].find((i) => i.identifier === variables.id);
     if (!found) return answer({ errors: [{ message: 'Entity not found: Issue' }] });
+    if (/^query IssueLinks/.test(query)) {
+      const slice = (c, from) => {
+        const to = Number(from || 0) + variables.first;
+        return { nodes: c.nodes.slice(Number(from || 0), to), pageInfo: { hasNextPage: to < c.nodes.length, endCursor: String(Math.min(to, c.nodes.length)) } };
+      };
+      return answer({ data: { issue: { relations: slice(found.relations, variables.after), inverseRelations: slice(found.inverseRelations, variables.afterInverse) } } });
+    }
     const { comments, ...issue } = found;
     return answer({ data: { issue: variables.withComments ? found : issue } });
   };

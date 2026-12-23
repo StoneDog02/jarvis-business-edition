@@ -13,7 +13,8 @@ import path from 'node:path';
 export function isKept(rel) {
   const p = rel.split(path.sep).join('/');
   return /\.env$/i.test(p) || p === '.gitignore' || p === 'google' || p.startsWith('google/') || p === 'test-mode/google' || p.startsWith('test-mode/google/')
-    || p === 'sources' || p.startsWith('sources/') || p === 'test-mode/sources' || p.startsWith('test-mode/sources/')
+    // Connections and their keys stay; pins and launch links (…-roadmap.json) are deleted.
+    || /^(test-mode\/)?sources\/[a-z0-9/-]+\/[a-z0-9]+\.(json|key)$/.test(p)
     || p === 'settings.json' || p === 'spend' || p.startsWith('spend/')
     || /^test-mode\/(settings\.json|spend(\/|$)|\.gitignore$)/.test(p);
 }

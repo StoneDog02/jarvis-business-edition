@@ -125,6 +125,9 @@ try {
 const server = http.createServer(app);
 // Meeting heads-ups (AC-41): the main calendar is read every few minutes while Jarvis runs (read only).
 setInterval(() => { app.alerts.refreshCalendar().catch(() => {}); }, CALENDAR_EVERY_MS).unref();
+// Linear (BODYiQ): checks at 9:00 and 16:00 Denver time, catching up after sleep (read only).
+const watchLinear = () => { app.linearMonitor.tick().catch((err) => logs.error('linear', err)); };
+setInterval(watchLinear, 60 * 1000).unref();
 server.on('upgrade', app.upgrade);
 
 server.on('error', async (err) => {
@@ -157,6 +160,7 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`Keep this window open while you use ${assistantName()}.`);
   console.log(`To stop ${assistantName()}, close this window.`);
   openInBrowser();
+  watchLinear();
 });
 
 // A sign-in left half done is stopped and its folder removed.

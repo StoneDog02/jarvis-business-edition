@@ -72,6 +72,10 @@ Connect it on the BODYiQ Business page, **Connected Sources** tab, with a Linear
 
 A ticket counts as blocked only when Linear records it: an unfinished "blocked by" ticket, or a status or label named Blocked.
 
+The **Roadmap** tab shows the work in order, what is blocked, due and stale, and which tickets belong to Partner Program and D2D. The order is: urgent or overdue, then a confirmed launch within 14 days, in progress, unblocks your other work, high priority or due within 7 days, and the rest. Your pins go on top ("put BIQ 12 first today"). A ticket joins a launch only when you confirm it; word matches are shown as suggestions. Pins and links are ATLAS's own notes, kept as ticket ids in `business-data/sources/bodyiq/linear-roadmap.json`, and never change Linear. **Refresh Linear** reads again without using Claude.
+
+While ATLAS is running it checks Linear quietly at **9:00 AM and 4:00 PM Denver time** (one catch-up after sleep; a failed read is retried after 15 minutes). Attention then lists, at most five at a time: newly assigned urgent or high tickets, tickets that became blocked or unblocked, due within 3 days or overdue, in-progress tickets with no update for 5 days, and launch-linked tickets at risk. The first check only records a starting point for changes. Dismiss hides a row until something new happens. Only ids and short fingerprints are kept (`linear-monitor.json`).
+
 ## The easy way: let Claude set it up for you
 
 1. Download `jarvis-business-edition-1.0.0.zip` from the **Releases** part of this page.

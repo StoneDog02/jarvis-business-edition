@@ -8,7 +8,8 @@ import path from 'node:path';
 import { startJarvis, tempDir } from './helpers.js';
 import { fakeLinearFetch, fakeIssue, fakeRef, DONE, TODO, STARTED, FAKE_VIEWER } from '../server/sources/linear/fake.js';
 import { createLinearClient, LINEAR_URL } from '../server/sources/linear/client.js';
-import { shape, workOrder, assignedIssues, MAX_PAGES, PAGE_SIZE } from '../server/sources/linear/reads.js';
+import { shape, assignedIssues, MAX_PAGES, PAGE_SIZE } from '../server/sources/linear/reads.js';
+import { order } from '../server/sources/linear/roadmap.js';
 import { deleteData } from '../server/business/privacy.js';
 import { redact } from '../server/redact.js';
 
@@ -47,7 +48,7 @@ test('connecting identifies the account, keeps the key private and never sends i
   assert.equal(res.status, 200);
   assert.equal(res.body.source.connected, true);
   assert.equal(res.body.source.account.email, FAKE_VIEWER.email);
-  assert.deepEqual(res.body.source.capabilities, { read: true, search: false, write: false });
+  assert.deepEqual(res.body.source.capabilities, { read: true, search: true, write: false });
   assert.equal(res.body.source.health.state, 'ok');
   for (const text of [res.text, (await source('status')).text, (await source('check')).text]) assert.ok(!text.includes('TESTONLY'));
 
@@ -109,7 +110,7 @@ test('Linear belongs to BODYiQ: no other workspace can connect it or use it', as
   }
   assert.equal(linear.requests.length, before);
   const here = await asClaude(j, async () => ({}), { sessionId: 'w-b' });
-  assert.deepEqual(here.tools, ['linear_my_issues', 'linear_get_issue']);
+  assert.deepEqual(here.tools, ['linear_my_issues', 'linear_search', 'linear_get_issue', 'linear_set_order', 'linear_workstream']);
   assert.match(here.facts, /Linear \(BODYiQ's development tickets\) is connected for sam/);
 });
 
@@ -118,7 +119,7 @@ test('what next: the assigned tickets in order, blocked ones apart, between mark
   await source('connect', { key: KEY });
   const seen = await asClaude(j, (run) => run('linear_my_issues', { show: 'next' }));
   const text = seen.out.result;
-  assert.match(text, /3 unfinished tickets assigned to sam/);
+  assert.match(text, /3 unfinished tickets assigned to the owner/);
   const [ready, blocked] = text.split('BLOCKED (only what Linear records):');
   assert.ok(ready.indexOf('BIQ-1 ') < ready.indexOf('BIQ-3 '));
   assert.doesNotMatch(ready, /\d\. BIQ-2/);
@@ -145,13 +146,14 @@ test('the working order: urgent or overdue, in progress, unblocking, high or due
     fakeIssue('A-5', { priority: 3 }),
     fakeIssue('A-4', { dueDate: '2026-01-08' }),
     fakeIssue('A-3', { blocks: [fakeRef('A-6', 'x')] }),
+    fakeIssue('A-55', { blocks: [fakeRef('Z-9', 'someone else’s')] }),
     fakeIssue('A-2', { state: STARTED, priority: 4 }),
     fakeIssue('A-1', { priority: 1 }),
     fakeIssue('A-0', { priority: 4, dueDate: '2025-12-30' }),
     fakeIssue('A-7', { priority: 1, blockedBy: [fakeRef('A-5', 'x', TODO)] }),
   ].map(shape);
-  const { ready, blocked } = workOrder(issues, '2026-01-05');
-  assert.deepEqual(ready.map((r) => r.issue.identifier), ['A-1', 'A-0', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6']);
+  const { ready, blocked } = order(issues, { today: '2026-01-05' });
+  assert.deepEqual(ready.map((r) => r.issue.identifier), ['A-1', 'A-0', 'A-2', 'A-3', 'A-4', 'A-5', 'A-55', 'A-6']);
   assert.deepEqual(blocked.map((r) => r.issue.identifier), ['A-7']);
 });
 
